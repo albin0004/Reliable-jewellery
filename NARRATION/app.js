@@ -59,6 +59,7 @@ document.addEventListener('DOMContentLoaded', () => {
     TABS_META: 'narration_tabs_meta_v9',
     TABS_DATA: 'narration_tabs_data_v9',
     RESERVED_SHADES: 'narration_reserved_shades_v9',
+    GROUP_A_BACKUPS: 'narration_group_a_backups_v1',
     // Fallback legacy keys
     LEGACY_ROWS_V8: 'narration_reconciliation_rows_v8',
     LEGACY_META_V8: 'narration_tabs_meta_v8',
@@ -134,6 +135,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const subTabDateInput = document.getElementById('subTabDateInput');
   const subTabUndoBtn = document.getElementById('subTabUndoBtn');
   const subTabAddRowBtn = document.getElementById('subTabAddRowBtn');
+  const subTabSaveBackupBtn = document.getElementById('subTabSaveBackupBtn');
   const subTabBottomAddRowBtn = document.getElementById('subTabBottomAddRowBtn');
   const subTabResetBtn = document.getElementById('subTabResetBtn');
   const subTabDeleteTabBtn = document.getElementById('subTabDeleteTabBtn');
@@ -141,6 +143,32 @@ document.addEventListener('DOMContentLoaded', () => {
   const subTabTableHead = document.getElementById('subTabTableHead');
   const subTabTableBody = document.getElementById('subTabTableBody');
   const subTabTableFoot = document.getElementById('subTabTableFoot');
+
+  // Backups View Elements
+  const backupsView = document.getElementById('backupsView');
+  const backupsBackBtn = document.getElementById('backupsBackBtn');
+  const backupMonthSelect = document.getElementById('backupMonthSelect');
+  const backupCustomDateRange = document.getElementById('backupCustomDateRange');
+  const backupFromDateInput = document.getElementById('backupFromDateInput');
+  const backupToDateInput = document.getElementById('backupToDateInput');
+  const openManualBackupModalBtn = document.getElementById('openManualBackupModalBtn');
+  const backupSubTabsBar = document.getElementById('backupSubTabsBar');
+  const backupActiveTabNameVal = document.getElementById('backupActiveTabNameVal');
+  const backupEntryCountVal = document.getElementById('backupEntryCountVal');
+  const backupGrandCol3Val = document.getElementById('backupGrandCol3Val');
+  const backupGrandLossVal = document.getElementById('backupGrandLossVal');
+  const backupLogTableBody = document.getElementById('backupLogTableBody');
+  const backupFootCol3Total = document.getElementById('backupFootCol3Total');
+  const backupFootNetLossTotal = document.getElementById('backupFootNetLossTotal');
+
+  // Manual Backup Entry Modal Elements
+  const manualBackupModal = document.getElementById('manualBackupModal');
+  const manualBackupModalTitle = document.getElementById('manualBackupModalTitle');
+  const manualBackupForm = document.getElementById('manualBackupForm');
+  const manualBackupDateInput = document.getElementById('manualBackupDateInput');
+  const manualBackupCol3Input = document.getElementById('manualBackupCol3Input');
+  const manualBackupLossInput = document.getElementById('manualBackupLossInput');
+  const cancelManualBackupBtn = document.getElementById('cancelManualBackupBtn');
 
   // Left Sidebar Tab Navigation
   const leftSidebarTabs = document.getElementById('leftSidebarTabs') || document.getElementById('rightSidebarTabs');
@@ -465,10 +493,14 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // --- Modal Helpers ---
-  function showConfirmModal(title, message, onConfirm) {
+  function showConfirmModal(title, message, onConfirm, options = {}) {
     if (!confirmModal) return;
     modalTitle.textContent = title;
     modalMessageText.textContent = message;
+    if (confirmModalBtn) {
+      confirmModalBtn.textContent = options.confirmText || 'Confirm';
+      confirmModalBtn.className = `btn ${options.confirmClass || 'btn-danger'}`;
+    }
     modalConfirmCallback = onConfirm;
     confirmModal.classList.remove('hidden');
   }
@@ -477,6 +509,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!confirmModal) return;
     confirmModal.classList.add('hidden');
     modalConfirmCallback = null;
+    if (confirmModalBtn) {
+      confirmModalBtn.textContent = 'Confirm';
+      confirmModalBtn.className = 'btn btn-danger';
+    }
   }
 
   if (cancelModalBtn) cancelModalBtn.addEventListener('click', hideConfirmModal);
@@ -1218,6 +1254,12 @@ document.addEventListener('DOMContentLoaded', () => {
       subTabGroupBadge.textContent = `Group ${cfg.group}`;
     }
 
+    // Show "Save to Backup" button only for Group A tabs
+    if (subTabSaveBackupBtn) {
+      if (cfg.group === 'A') subTabSaveBackupBtn.classList.remove('hidden');
+      else subTabSaveBackupBtn.classList.add('hidden');
+    }
+
     // Calculate Sub-tab Metrics
     const subResult = calculateSubTab(tabId);
 
@@ -1248,6 +1290,10 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="metric-card">
             <span class="metric-card-label">Gold Given</span>
             <span class="metric-card-val" id="metricGivenGoldVal">—</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-card-label">Col 3 Total</span>
+            <span class="metric-card-val" id="metricCol3Val">—</span>
           </div>
           <div class="metric-card">
             <span class="metric-card-label">REC'D (Col 2 + Col 3)</span>
@@ -1297,10 +1343,12 @@ document.addEventListener('DOMContentLoaded', () => {
   function updateSubTabMetricValues(cfg, subResult) {
     if (cfg.group === 'A') {
       const given = document.getElementById('metricGivenGoldVal');
+      const col3 = document.getElementById('metricCol3Val');
       const recd = document.getElementById('metricRecdVal');
       const col4 = document.getElementById('metricCol4Val');
       const loss = document.getElementById('metricLossVal');
       if (given) given.textContent = subResult.hasData ? formatExact(subResult.totalCol2) : '—';
+      if (col3) col3.textContent = subResult.hasData ? formatExact(subResult.totalCol3) : '—';
       if (recd) recd.textContent = subResult.hasData ? formatExact(subResult.recd) : '—';
       if (col4) col4.textContent = subResult.hasData ? formatExact(subResult.totalCol4) : '—';
       if (loss) loss.textContent = subResult.hasData ? formatExact(subResult.netLoss) : '—';
@@ -1675,7 +1723,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const c4 = document.getElementById('footCol4');
       const loss = document.getElementById('footLossVal');
       if (g) g.textContent = subResult.hasData ? formatExact(subResult.totalCol2) : '';
-      if (c3) c3.textContent = '';
+      if (c3) c3.textContent = subResult.hasData ? formatExact(subResult.totalCol3) : '';
       if (recd) recd.textContent = subResult.hasData ? formatExact(subResult.recd) : '';
       if (c4) c4.textContent = subResult.hasData ? formatExact(subResult.totalCol4) : '';
       if (loss) loss.textContent = subResult.hasData ? formatExact(subResult.netLoss) : '';
@@ -1705,10 +1753,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (viewId === 'narration') {
       narrationView.classList.remove('hidden');
       subTabContentArea.classList.add('hidden');
+      if (backupsView) backupsView.classList.add('hidden');
       calculateReconciliation(false);
       adjustAllTextareaHeights();
+    } else if (viewId === 'backups') {
+      narrationView.classList.add('hidden');
+      subTabContentArea.classList.add('hidden');
+      if (backupsView) backupsView.classList.remove('hidden');
+      renderBackupsView();
     } else {
       narrationView.classList.add('hidden');
+      if (backupsView) backupsView.classList.add('hidden');
       subTabContentArea.classList.remove('hidden');
       renderActiveSubTabView();
     }
@@ -1752,6 +1807,21 @@ document.addEventListener('DOMContentLoaded', () => {
       switchView('narration');
     });
     sidebarTabsList.appendChild(narrationBtn);
+
+    // 2. Group A Monthly Backups Navigation Button
+    const backupsBtn = document.createElement('button');
+    backupsBtn.className = `sidebar-tab-btn sidebar-backups-btn ${currentView === 'backups' ? 'active' : ''}`;
+    backupsBtn.setAttribute('data-sidebar-id', 'backups');
+    backupsBtn.innerHTML = `
+      <div class="sidebar-tab-left">
+        <i data-lucide="archive" class="sidebar-backups-icon"></i>
+        <span class="sidebar-tab-name">Backups</span>
+      </div>
+    `;
+    backupsBtn.addEventListener('click', () => {
+      switchView('backups');
+    });
+    sidebarTabsList.appendChild(backupsBtn);
 
     // Groups A, B, and C definitions
     const groups = [
@@ -2107,6 +2177,8 @@ document.addEventListener('DOMContentLoaded', () => {
       localBroadcastChannel.onmessage = (event) => {
         if (event && event.data && event.data.type === 'NAR_STATE_SYNC') {
           applyIncomingState(event.data.payload);
+        } else if (event && event.data && event.data.type === 'NAR_BACKUPS_SYNC') {
+          applyIncomingBackups(event.data.payload);
         }
       };
     } catch (e) {
@@ -2135,6 +2207,9 @@ document.addEventListener('DOMContentLoaded', () => {
         supabaseRealtimeChannel
           .on('broadcast', { event: 'state_update' }, ({ payload }) => {
             applyIncomingState(payload);
+          })
+          .on('broadcast', { event: 'backups_update' }, ({ payload }) => {
+            applyIncomingBackups(payload);
           })
           .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
@@ -2171,6 +2246,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   let firebaseDbRef = null;
+  let firebaseBackupsRef = null;
 
   function initFirebaseSync() {
     if (typeof firebase === 'undefined') {
@@ -2189,6 +2265,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const db = firebase.database(narrationApp);
       firebaseDbRef = db.ref('narration_isolated_projects/narration_stock_ledger_v1');
+      firebaseBackupsRef = db.ref('narration_isolated_projects/narration_group_a_backups_v1');
 
       const connectedRef = db.ref('.info/connected');
       connectedRef.on('value', (snap) => {
@@ -2211,6 +2288,19 @@ document.addEventListener('DOMContentLoaded', () => {
         console.error('Firebase sync error:', err);
         updateSyncStatus('offline', 'Offline Mode');
       });
+
+      if (firebaseBackupsRef) {
+        firebaseBackupsRef.on('value', (snapshot) => {
+          if (isBackupsLocalUpdate) return;
+          const data = snapshot.val();
+          if (!data) return;
+          if (data.deviceId !== syncDeviceId) {
+            applyIncomingBackups(data);
+          }
+        }, (err) => {
+          console.warn('Firebase backups node sync warning:', err);
+        });
+      }
 
     } catch (e) {
       console.error('Failed to initialize Firebase:', e);
@@ -2258,6 +2348,7 @@ document.addEventListener('DOMContentLoaded', () => {
       tabsConfig: tabsConfig,
       tabsMeta: state.tabsMeta,
       tabsData: state.tabsData,
+      groupABackups: serializeGroupABackups(),
       lastUpdated: Date.now(),
       deviceId: syncDeviceId
     };
@@ -2523,6 +2614,17 @@ document.addEventListener('DOMContentLoaded', () => {
             else tr.removeAttribute('data-row-shade');
           }
         });
+      }
+    }
+
+    // 4b. Group A Monthly Backups Merge (Independent of tab resets)
+    if (data.groupABackups && typeof data.groupABackups === 'object') {
+      hydrateGroupABackupsMap(data.groupABackups);
+      try {
+        localStorage.setItem(STORAGE_KEYS.GROUP_A_BACKUPS, JSON.stringify(serializeGroupABackups()));
+      } catch (e) {}
+      if (currentView === 'backups') {
+        renderBackupsView();
       }
     }
 
@@ -3075,6 +3177,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const savedDocDate = localStorage.getItem(STORAGE_KEYS.DOC_DATE) || localStorage.getItem(STORAGE_KEYS.LEGACY_DATE_V8);
       if (savedDocDate !== null) docDateInput.value = savedDocDate;
       else docDateInput.value = new Date().toISOString().split('T')[0];
+
+      // Recover Group A Monthly Backups independently
+      loadGroupABackupsFromStorage();
 
     } catch (e) {
       console.error('Error recovering localStorage state:', e);
@@ -3967,6 +4072,621 @@ document.addEventListener('DOMContentLoaded', () => {
       showToast(`Pasted ${rawLines.length} row(s) accurately across columns.`);
     }
   });
+
+  // ==========================================================================
+  // GROUP A MONTHLY BACKUPS & SUMMARY SYSTEM
+  // ==========================================================================
+
+  const groupABackupsMap = new Map(); // Map<tabId, Array<{ id, date, tabName, totalCol3, netLoss, isManual, updatedAt }>>
+  let activeBackupTabId = null;
+  let selectedBackupMonth = new Date().toISOString().slice(0, 7); // Default YYYY-MM, 'ALL', or 'CUSTOM'
+  let customBackupFromDate = new Date().toISOString().slice(0, 7) + '-01';
+  let customBackupToDate = new Date().toISOString().split('T')[0];
+  let editingBackupEntryId = null;
+  let isBackupsLocalUpdate = false;
+  let lastAppliedBackupsTimestamp = 0;
+
+  function isSafeBackupTabKey(key) {
+    return typeof key === 'string' && /^tab[a-zA-Z0-9_-]{1,40}$/.test(key);
+  }
+
+  function sanitizeBackupEntry(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      id: typeof raw.id === 'string' ? raw.id : ('bkp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+      date: typeof raw.date === 'string' ? raw.date : '',
+      tabName: typeof raw.tabName === 'string' ? raw.tabName : '',
+      totalCol3: cleanFloat(raw.totalCol3),
+      netLoss: cleanFloat(raw.netLoss),
+      isManual: Boolean(raw.isManual),
+      updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now()
+    };
+  }
+
+  function hydrateGroupABackupsMap(rawObj) {
+    if (!rawObj || typeof rawObj !== 'object') return;
+    groupABackupsMap.clear();
+    for (const [key, list] of Object.entries(rawObj)) {
+      if (!isSafeBackupTabKey(key) || !Array.isArray(list)) continue;
+      const sanitizedList = [];
+      for (let i = 0; i < list.length; i++) {
+        const clean = sanitizeBackupEntry(list[i]);
+        if (clean) sanitizedList.push(clean);
+      }
+      groupABackupsMap.set(key, sanitizedList);
+    }
+  }
+
+  function serializeGroupABackups() {
+    const obj = Object.create(null);
+    for (const [key, list] of groupABackupsMap.entries()) {
+      if (isSafeBackupTabKey(key) && Array.isArray(list)) {
+        Object.defineProperty(obj, key, {
+          value: list.slice(),
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      }
+    }
+    return obj;
+  }
+
+  function getBackupListForTab(tabId) {
+    if (!isSafeBackupTabKey(tabId)) return [];
+    return groupABackupsMap.get(tabId) || [];
+  }
+
+  function loadGroupABackupsFromStorage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.GROUP_A_BACKUPS);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          hydrateGroupABackupsMap(parsed);
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to load Group A backups:', e);
+    }
+  }
+
+  function saveGroupABackupsAndSync() {
+    const serialized = serializeGroupABackups();
+    const payload = {
+      backups: serialized,
+      lastUpdated: Date.now(),
+      deviceId: syncDeviceId
+    };
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.GROUP_A_BACKUPS, JSON.stringify(serialized));
+    } catch (e) {
+      console.warn('LocalStorage backup save warning:', e);
+    }
+
+    if (localBroadcastChannel) {
+      try {
+        localBroadcastChannel.postMessage({
+          type: 'NAR_BACKUPS_SYNC',
+          payload
+        });
+      } catch (e) {}
+    }
+
+    if (firebaseBackupsRef) {
+      isBackupsLocalUpdate = true;
+      firebaseBackupsRef.set(payload).catch((err) => {
+        console.warn('Firebase backups node save warning:', err);
+      }).finally(() => {
+        isBackupsLocalUpdate = false;
+      });
+    }
+
+    // Also persist inside main Firebase database node & flush immediately
+    saveStateAndSync();
+    flushPendingSync();
+
+    if (supabaseRealtimeChannel) {
+      try {
+        supabaseRealtimeChannel.send({
+          type: 'broadcast',
+          event: 'backups_update',
+          payload
+        });
+      } catch (e) {}
+    }
+  }
+
+  function applyIncomingBackups(data) {
+    if (!data || !data.backups || typeof data.backups !== 'object') return;
+    if (data.deviceId === syncDeviceId) return;
+    if (data.lastUpdated && data.lastUpdated < lastAppliedBackupsTimestamp) return;
+
+    lastAppliedBackupsTimestamp = data.lastUpdated || Date.now();
+    hydrateGroupABackupsMap(data.backups);
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.GROUP_A_BACKUPS, JSON.stringify(serializeGroupABackups()));
+    } catch (e) {}
+
+    if (currentView === 'backups') {
+      renderBackupsView();
+    }
+  }
+
+  function getGroupATabs() {
+    return tabsConfig.filter(t => t.group === 'A');
+  }
+
+  function formatBackupMonthLabel(ym) {
+    if (ym === 'ALL') return 'All Months';
+    if (ym === 'CUSTOM') {
+      const from = customBackupFromDate || 'Start';
+      const to = customBackupToDate || 'End';
+      return `${from} to ${to}`;
+    }
+    const parts = ym.split('-');
+    if (parts.length !== 2) return ym;
+    const year = parseInt(parts[0], 10);
+    const monthIdx = parseInt(parts[1], 10) - 1;
+    const monthNames = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    if (monthIdx >= 0 && monthIdx < 12 && !isNaN(year)) {
+      return `${monthNames[monthIdx]} ${year}`;
+    }
+    return ym;
+  }
+
+  function addBackupRecord(tabId, { date, tabName, totalCol3, netLoss, isManual }) {
+    if (!isSafeBackupTabKey(tabId)) return null;
+    const list = groupABackupsMap.get(tabId) || [];
+    const entry = {
+      id: 'bkp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      date: String(date || ''),
+      tabName: String(tabName || ''),
+      totalCol3: cleanFloat(totalCol3),
+      netLoss: cleanFloat(netLoss),
+      isManual: Boolean(isManual),
+      updatedAt: Date.now()
+    };
+    list.push(entry);
+    groupABackupsMap.set(tabId, list);
+    saveGroupABackupsAndSync();
+    return entry;
+  }
+
+  function updateBackupRecord(tabId, entryId, { date, totalCol3, netLoss }) {
+    if (!isSafeBackupTabKey(tabId)) return false;
+    const list = groupABackupsMap.get(tabId);
+    if (!Array.isArray(list)) return false;
+    const item = list.find(e => e.id === entryId);
+    if (!item) return false;
+
+    item.date = String(date || '');
+    item.totalCol3 = cleanFloat(totalCol3);
+    item.netLoss = cleanFloat(netLoss);
+    item.updatedAt = Date.now();
+    saveGroupABackupsAndSync();
+    return true;
+  }
+
+  function deleteBackupRecord(tabId, entryId) {
+    if (!isSafeBackupTabKey(tabId)) return;
+    const list = groupABackupsMap.get(tabId);
+    if (!Array.isArray(list)) return;
+    groupABackupsMap.set(tabId, list.filter(e => e.id !== entryId));
+    saveGroupABackupsAndSync();
+  }
+
+  function handleSaveSubTabToBackup() {
+    if (!currentView.startsWith('tab')) return;
+    const cfg = tabsConfig.find(t => t.id === currentView);
+    if (!cfg || cfg.group !== 'A') return;
+
+    const meta = state.tabsMeta[currentView] || {};
+    const tabName = meta.name || cfg.defaultName;
+    const dateVal = (subTabDateInput && subTabDateInput.value) || meta.date || new Date().toISOString().split('T')[0];
+
+    invalidateSubTab(currentView);
+    const subResult = calculateSubTab(currentView);
+    const col3Total = subResult.hasData ? cleanFloat(subResult.totalCol3) : 0;
+    const netLossVal = subResult.hasData ? cleanFloat(subResult.netLoss) : 0;
+
+    const existingForDate = getBackupListForTab(currentView).filter(e => e.date === dateVal);
+    const duplicateNote = existingForDate.length > 0
+      ? `\n\nNote: ${existingForDate.length} backup record(s) already exist for ${dateVal}. Saving will add another entry.`
+      : '';
+    const emptyNote = !subResult.hasData
+      ? '\n\nWarning: No numeric entries found in this tab (values will be saved as 0).'
+      : '';
+
+    showConfirmModal(
+      `Save Backup — ${tabName}`,
+      `Date: ${dateVal} | Column 3 Total: ${formatExact(col3Total)} | Net Loss: ${formatExact(netLossVal)}${duplicateNote}${emptyNote}`,
+      () => {
+        addBackupRecord(currentView, {
+          date: dateVal,
+          tabName,
+          totalCol3: col3Total,
+          netLoss: netLossVal,
+          isManual: false
+        });
+        showToast(`Backup saved for "${tabName}" (${dateVal}).`);
+      },
+      { confirmText: 'Save Backup', confirmClass: 'btn-primary' }
+    );
+  }
+
+  function renderBackupsView() {
+    if (!backupsView) return;
+    const groupATabs = getGroupATabs();
+
+    if (groupATabs.length === 0) {
+      if (backupSubTabsBar) {
+        backupSubTabsBar.innerHTML = '<span style="color: var(--text-muted); font-size: 0.85rem;">No Group A tabs found.</span>';
+      }
+      if (backupLogTableBody) {
+        backupLogTableBody.innerHTML = '<tr><td colspan="6" class="backup-empty-state">Create a Group A tab to start recording monthly backups.</td></tr>';
+      }
+      return;
+    }
+
+    if (!activeBackupTabId || !groupATabs.some(t => t.id === activeBackupTabId)) {
+      activeBackupTabId = groupATabs[0].id;
+    }
+
+    const activeCfg = groupATabs.find(t => t.id === activeBackupTabId);
+    const activeTabName = state.tabsMeta[activeBackupTabId]?.name || activeCfg.defaultName;
+
+    // 1. Render mirrored Group A sub-tab pills (XSS-safe textContent)
+    if (backupSubTabsBar) {
+      backupSubTabsBar.innerHTML = '';
+      groupATabs.forEach(cfg => {
+        const name = state.tabsMeta[cfg.id]?.name || cfg.defaultName;
+        const count = getBackupListForTab(cfg.id).length;
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `backup-subtab-pill ${cfg.id === activeBackupTabId ? 'active' : ''}`;
+
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = name;
+        const countSpan = document.createElement('span');
+        countSpan.className = 'backup-subtab-count';
+        countSpan.textContent = String(count);
+
+        pill.appendChild(nameSpan);
+        pill.appendChild(countSpan);
+        pill.addEventListener('click', () => {
+          activeBackupTabId = cfg.id;
+          renderBackupsView();
+        });
+        backupSubTabsBar.appendChild(pill);
+      });
+    }
+
+    const allEntries = getBackupListForTab(activeBackupTabId);
+
+    // 2. Populate Month Filter Dropdown
+    const currentYM = new Date().toISOString().slice(0, 7);
+    const monthsSet = new Set([currentYM]);
+    allEntries.forEach(e => {
+      if (e.date && e.date.length >= 7) {
+        monthsSet.add(e.date.slice(0, 7));
+      }
+    });
+    const sortedMonths = Array.from(monthsSet).sort((a, b) => b.localeCompare(a));
+
+    if (backupMonthSelect) {
+      if (selectedBackupMonth !== 'ALL' && selectedBackupMonth !== 'CUSTOM' && !monthsSet.has(selectedBackupMonth)) {
+        selectedBackupMonth = currentYM;
+      }
+      backupMonthSelect.innerHTML = '';
+      sortedMonths.forEach(ym => {
+        const opt = document.createElement('option');
+        opt.value = ym;
+        opt.textContent = formatBackupMonthLabel(ym);
+        if (ym === selectedBackupMonth) opt.selected = true;
+        backupMonthSelect.appendChild(opt);
+      });
+      const allOpt = document.createElement('option');
+      allOpt.value = 'ALL';
+      allOpt.textContent = 'All Months';
+      if (selectedBackupMonth === 'ALL') allOpt.selected = true;
+      backupMonthSelect.appendChild(allOpt);
+
+      const customOpt = document.createElement('option');
+      customOpt.value = 'CUSTOM';
+      customOpt.textContent = 'Custom Date Range';
+      if (selectedBackupMonth === 'CUSTOM') customOpt.selected = true;
+      backupMonthSelect.appendChild(customOpt);
+    }
+
+    if (backupCustomDateRange) {
+      if (selectedBackupMonth === 'CUSTOM') {
+        backupCustomDateRange.classList.remove('hidden');
+        if (backupFromDateInput && backupFromDateInput.value !== customBackupFromDate) {
+          backupFromDateInput.value = customBackupFromDate;
+        }
+        if (backupToDateInput && backupToDateInput.value !== customBackupToDate) {
+          backupToDateInput.value = customBackupToDate;
+        }
+      } else {
+        backupCustomDateRange.classList.add('hidden');
+      }
+    }
+
+    // 3. Filter and Sort Chronologically
+    const filtered = allEntries
+      .filter(e => {
+        if (selectedBackupMonth === 'ALL') return true;
+        if (selectedBackupMonth === 'CUSTOM') {
+          if (!e.date) return false;
+          if (customBackupFromDate && e.date < customBackupFromDate) return false;
+          if (customBackupToDate && e.date > customBackupToDate) return false;
+          return true;
+        }
+        return e.date && e.date.startsWith(selectedBackupMonth);
+      })
+      .slice()
+      .sort((a, b) => {
+        const cmp = (a.date || '').localeCompare(b.date || '');
+        if (cmp !== 0) return cmp;
+        return (a.updatedAt || 0) - (b.updatedAt || 0);
+      });
+
+    // 4. Calculate Exact Monthly Grand Totals
+    let grandCol3 = 0;
+    let grandLoss = 0;
+    filtered.forEach(e => {
+      grandCol3 = cleanFloat(grandCol3 + cleanFloat(e.totalCol3));
+      grandLoss = cleanFloat(grandLoss + cleanFloat(e.netLoss));
+    });
+
+    if (backupActiveTabNameVal) backupActiveTabNameVal.textContent = activeTabName;
+    if (backupEntryCountVal) backupEntryCountVal.textContent = String(filtered.length);
+    if (backupGrandCol3Val) backupGrandCol3Val.textContent = formatExact(grandCol3);
+    if (backupGrandLossVal) backupGrandLossVal.textContent = formatExact(grandLoss);
+    if (backupFootCol3Total) backupFootCol3Total.textContent = formatExact(grandCol3);
+    if (backupFootNetLossTotal) backupFootNetLossTotal.textContent = formatExact(grandLoss);
+
+    // 5. Render Log Rows (XSS-safe DOM creation)
+    if (backupLogTableBody) {
+      backupLogTableBody.innerHTML = '';
+      if (filtered.length === 0) {
+        const emptyTr = document.createElement('tr');
+        const emptyTd = document.createElement('td');
+        emptyTd.colSpan = 6;
+        emptyTd.className = 'backup-empty-state';
+
+        const tabStrong1 = document.createElement('strong');
+        tabStrong1.textContent = activeTabName;
+        const saveStrong = document.createElement('strong');
+        saveStrong.textContent = 'Save to Backup';
+        const tabStrong2 = document.createElement('strong');
+        tabStrong2.textContent = activeTabName;
+        const manualStrong = document.createElement('strong');
+        manualStrong.textContent = 'Manual Entry';
+
+        emptyTd.appendChild(document.createTextNode('No backup entries for '));
+        emptyTd.appendChild(tabStrong1);
+        emptyTd.appendChild(document.createTextNode(` in ${formatBackupMonthLabel(selectedBackupMonth)}. Use `));
+        emptyTd.appendChild(saveStrong);
+        emptyTd.appendChild(document.createTextNode(' inside '));
+        emptyTd.appendChild(tabStrong2);
+        emptyTd.appendChild(document.createTextNode(' or click '));
+        emptyTd.appendChild(manualStrong);
+        emptyTd.appendChild(document.createTextNode(' above.'));
+
+        emptyTr.appendChild(emptyTd);
+        backupLogTableBody.appendChild(emptyTr);
+      } else {
+        filtered.forEach((entry, idx) => {
+          const tr = document.createElement('tr');
+
+          const numTd = document.createElement('td');
+          numTd.className = 'row-num-cell';
+          numTd.textContent = String(idx + 1);
+
+          const dateTd = document.createElement('td');
+          dateTd.className = 'backup-date-cell';
+          dateTd.textContent = entry.date || '—';
+
+          const col3Td = document.createElement('td');
+          col3Td.className = 'backup-num-cell';
+          col3Td.textContent = formatExact(entry.totalCol3);
+
+          const lossTd = document.createElement('td');
+          lossTd.className = 'backup-num-cell backup-loss-cell';
+          lossTd.textContent = formatExact(entry.netLoss);
+
+          const sourceTd = document.createElement('td');
+          sourceTd.style.textAlign = 'center';
+          const sourceBadge = document.createElement('span');
+          sourceBadge.className = entry.isManual ? 'backup-source-badge manual' : 'backup-source-badge auto';
+          sourceBadge.textContent = entry.isManual ? 'Manual' : 'Saved';
+          sourceTd.appendChild(sourceBadge);
+
+          const actionTd = document.createElement('td');
+          actionTd.className = 'action-cell no-capture-cell';
+          actionTd.setAttribute('data-html2canvas-ignore', 'true');
+          actionTd.innerHTML = `
+            <div class="backup-row-actions">
+              <button type="button" class="btn-icon edit-backup-btn" title="Edit Entry">
+                <i data-lucide="edit-3"></i>
+              </button>
+              <button type="button" class="btn-icon delete-backup-btn" title="Delete Entry">
+                <i data-lucide="trash-2"></i>
+              </button>
+            </div>
+          `;
+
+          tr.appendChild(numTd);
+          tr.appendChild(dateTd);
+          tr.appendChild(col3Td);
+          tr.appendChild(lossTd);
+          tr.appendChild(sourceTd);
+          tr.appendChild(actionTd);
+
+          actionTd.querySelector('.edit-backup-btn').addEventListener('click', () => {
+            openManualBackupModal(entry);
+          });
+
+          actionTd.querySelector('.delete-backup-btn').addEventListener('click', () => {
+            showConfirmModal(
+              'Delete Backup Entry?',
+              `Remove the backup record for ${entry.date} (Col 3: ${formatExact(entry.totalCol3)}, Net Loss: ${formatExact(entry.netLoss)}) from ${activeTabName}?`,
+              () => {
+                deleteBackupRecord(activeBackupTabId, entry.id);
+                renderBackupsView();
+                showToast('Backup entry deleted.');
+              }
+            );
+          });
+
+          backupLogTableBody.appendChild(tr);
+        });
+      }
+    }
+
+    refreshIcons(backupsView);
+  }
+
+  function openManualBackupModal(entryToEdit = null) {
+    if (!manualBackupModal) return;
+    editingBackupEntryId = entryToEdit ? entryToEdit.id : null;
+
+    if (manualBackupModalTitle) {
+      const cfg = getGroupATabs().find(t => t.id === activeBackupTabId);
+      const tabName = state.tabsMeta[activeBackupTabId]?.name || cfg?.defaultName || 'Group A';
+      manualBackupModalTitle.textContent = entryToEdit
+        ? `Edit Backup Entry — ${tabName}`
+        : `Manual Backup Entry — ${tabName}`;
+    }
+
+    if (manualBackupDateInput) {
+      manualBackupDateInput.value = entryToEdit
+        ? entryToEdit.date
+        : new Date().toISOString().split('T')[0];
+    }
+    if (manualBackupCol3Input) {
+      manualBackupCol3Input.value = entryToEdit ? formatExact(entryToEdit.totalCol3) : '';
+    }
+    if (manualBackupLossInput) {
+      manualBackupLossInput.value = entryToEdit ? formatExact(entryToEdit.netLoss) : '';
+    }
+
+    manualBackupModal.classList.remove('hidden');
+    refreshIcons(manualBackupModal);
+    if (manualBackupCol3Input && !entryToEdit) {
+      setTimeout(() => manualBackupCol3Input.focus(), 50);
+    }
+  }
+
+  function closeManualBackupModal() {
+    if (!manualBackupModal) return;
+    manualBackupModal.classList.add('hidden');
+    editingBackupEntryId = null;
+  }
+
+  if (subTabSaveBackupBtn) {
+    subTabSaveBackupBtn.addEventListener('click', handleSaveSubTabToBackup);
+  }
+
+  if (backupsBackBtn) {
+    backupsBackBtn.addEventListener('click', () => switchView('narration'));
+  }
+
+  if (backupMonthSelect) {
+    backupMonthSelect.addEventListener('change', () => {
+      selectedBackupMonth = backupMonthSelect.value;
+      renderBackupsView();
+    });
+  }
+
+  if (backupFromDateInput) {
+    backupFromDateInput.addEventListener('change', () => {
+      customBackupFromDate = backupFromDateInput.value;
+      renderBackupsView();
+    });
+  }
+
+  if (backupToDateInput) {
+    backupToDateInput.addEventListener('change', () => {
+      customBackupToDate = backupToDateInput.value;
+      renderBackupsView();
+    });
+  }
+
+  if (openManualBackupModalBtn) {
+    openManualBackupModalBtn.addEventListener('click', () => openManualBackupModal(null));
+  }
+
+  if (cancelManualBackupBtn) {
+    cancelManualBackupBtn.addEventListener('click', closeManualBackupModal);
+  }
+
+  if (manualBackupModal) {
+    manualBackupModal.addEventListener('click', (e) => {
+      if (e.target === manualBackupModal) closeManualBackupModal();
+    });
+  }
+
+  [manualBackupCol3Input, manualBackupLossInput].forEach(inp => {
+    if (!inp) return;
+    inp.addEventListener('input', () => {
+      inp.value = inp.value.replace(/[^0-9.-]/g, '');
+    });
+  });
+
+  if (manualBackupForm) {
+    manualBackupForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!activeBackupTabId) return;
+
+      const dateVal = manualBackupDateInput?.value;
+      const col3Raw = manualBackupCol3Input?.value?.trim();
+      const lossRaw = manualBackupLossInput?.value?.trim();
+
+      if (!dateVal) {
+        showToast('Please select a date.', 'warning');
+        return;
+      }
+      if (col3Raw === '' || isNaN(col3Raw) || lossRaw === '' || isNaN(lossRaw)) {
+        showToast('Please enter valid numeric values for Column 3 Total and Net Loss.', 'warning');
+        return;
+      }
+
+      const cfg = getGroupATabs().find(t => t.id === activeBackupTabId);
+      const tabName = state.tabsMeta[activeBackupTabId]?.name || cfg?.defaultName || 'Tab';
+
+      if (editingBackupEntryId) {
+        updateBackupRecord(activeBackupTabId, editingBackupEntryId, {
+          date: dateVal,
+          totalCol3: col3Raw,
+          netLoss: lossRaw
+        });
+        showToast('Backup entry updated.');
+      } else {
+        addBackupRecord(activeBackupTabId, {
+          date: dateVal,
+          tabName,
+          totalCol3: col3Raw,
+          netLoss: lossRaw,
+          isManual: true
+        });
+        if (selectedBackupMonth !== 'ALL' && dateVal.slice(0, 7) !== selectedBackupMonth) {
+          selectedBackupMonth = dateVal.slice(0, 7);
+        }
+        showToast(`Manual entry added for "${tabName}" (${dateVal}).`);
+      }
+
+      closeManualBackupModal();
+      renderBackupsView();
+    });
+  }
 
   // Start Application
   init();
