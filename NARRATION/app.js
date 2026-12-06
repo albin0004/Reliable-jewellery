@@ -4397,14 +4397,28 @@ document.addEventListener('DOMContentLoaded', () => {
     if (backupLogTableBody) {
       backupLogTableBody.innerHTML = '';
       if (filtered.length === 0) {
-        backupLogTableBody.innerHTML = `
-          <tr>
-            <td colspan="6" class="backup-empty-state">
-              No backup entries for <strong>${activeTabName}</strong> in ${formatBackupMonthLabel(selectedBackupMonth)}.
-              Use <strong>Save to Backup</strong> inside ${activeTabName} or click <strong>Manual Entry</strong> above.
-            </td>
-          </tr>
-        `;
+        backupLogTableBody.textContent = '';
+        const emptyRow = document.createElement('tr');
+        const emptyCell = document.createElement('td');
+        emptyCell.colSpan = 6;
+        emptyCell.className = 'backup-empty-state';
+
+        emptyCell.appendChild(document.createTextNode('No backup entries for '));
+        const tabStrong = document.createElement('strong');
+        tabStrong.textContent = activeTabName;
+        emptyCell.appendChild(tabStrong);
+        emptyCell.appendChild(document.createTextNode(` in ${formatBackupMonthLabel(selectedBackupMonth)}. Use `));
+        const saveStrong = document.createElement('strong');
+        saveStrong.textContent = 'Save to Backup';
+        emptyCell.appendChild(saveStrong);
+        emptyCell.appendChild(document.createTextNode(` inside ${activeTabName} or click `));
+        const manualStrong = document.createElement('strong');
+        manualStrong.textContent = 'Manual Entry';
+        emptyCell.appendChild(manualStrong);
+        emptyCell.appendChild(document.createTextNode(' above.'));
+
+        emptyRow.appendChild(emptyCell);
+        backupLogTableBody.appendChild(emptyRow);
       } else {
         filtered.forEach((entry, idx) => {
           const tr = document.createElement('tr');
