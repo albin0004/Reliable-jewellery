@@ -2273,3 +2273,200 @@ tr.drag-over-top td {
 tr.drag-over-bottom td {
   border-bottom: 3px solid var(--primary-color) !important;
 }
+
+/* ==========================================================================
+   GROUP A MONTHLY BACKUPS VIEW & MANUAL ENTRY MODAL
+   ========================================================================== */
+
+.sidebar-backups-btn {
+  margin-bottom: 0.25rem;
+  border-style: dashed;
+}
+
+.sidebar-backups-btn .sidebar-tab-left {
+  gap: 0.45rem;
+}
+
+.sidebar-backups-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--primary-color);
+  flex-shrink: 0;
+}
+
+.sidebar-backups-btn.active .sidebar-backups-icon {
+  color: #ffffff;
+}
+
+.backup-subtabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.15rem;
+  padding: 0.55rem 0.75rem;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.backup-subtab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.backup-subtab-pill:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  background-color: var(--primary-light);
+}
+
+.backup-subtab-pill.active {
+  background-color: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(214, 107, 48, 0.2);
+}
+
+.backup-subtab-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background-color: rgba(214, 107, 48, 0.12);
+  color: var(--primary-color);
+}
+
+.backup-subtab-pill.active .backup-subtab-count {
+  background-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.backup-month-select {
+  min-width: 165px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.backup-custom-date-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.backup-custom-date-range.hidden {
+  display: none !important;
+}
+
+.backup-ledger-table th,
+.backup-ledger-table td {
+  vertical-align: middle;
+}
+
+.backup-date-cell {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+  color: var(--text-primary);
+  padding: 0.65rem 0.85rem !important;
+}
+
+.backup-num-cell {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  text-align: right;
+  padding: 0.65rem 0.85rem !important;
+  color: var(--text-primary);
+}
+
+.backup-loss-cell {
+  color: #c2410c;
+}
+
+.backup-source-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.backup-source-badge.auto {
+  background-color: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
+.backup-source-badge.manual {
+  background-color: rgba(214, 107, 48, 0.12);
+  color: var(--primary-hover);
+  border: 1px solid rgba(214, 107, 48, 0.28);
+}
+
+.backup-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+}
+
+.backup-empty-state {
+  text-align: center;
+  padding: 2.25rem 1rem !important;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.manual-backup-modal-card {
+  max-width: 440px;
+}
+
+.modal-icon.backup-icon {
+  background-color: var(--primary-light);
+  color: var(--primary-color);
+}
+
+.manual-backup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  margin-top: 0.5rem;
+}
+
+.manual-backup-form .form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.manual-backup-form .form-field label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.manual-backup-form .form-field input {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+}
+
+.manual-backup-form .mono-input {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+}

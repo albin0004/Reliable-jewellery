@@ -209,6 +209,10 @@
               <button id="subTabAddRowBtn" class="btn btn-secondary btn-sm">
                 <i data-lucide="plus"></i> Add Item
               </button>
+              <button id="subTabSaveBackupBtn" class="btn btn-primary btn-sm hidden" title="Save today's Column 3 Total & Net Loss to Monthly Backup">
+                <i data-lucide="save"></i>
+                <span>Save to Backup</span>
+              </button>
               <button id="subTabResetBtn" class="btn btn-outline btn-sm reset-tab-btn" title="Reset this tab only">
                 <i data-lucide="rotate-ccw"></i> Reset Tab
               </button>
@@ -245,6 +249,101 @@
             </button>
           </div>
 
+        </div>
+
+        <!-- VIEW 3: Group A Monthly Backups & Summary View -->
+        <div class="table-card view-panel hidden" id="backupsView">
+          <div class="table-header-row subtab-header-row">
+            <div class="subtab-header-left">
+              <button id="backupsBackBtn" class="btn btn-outline btn-sm back-to-narration-btn" title="Back to Narration">
+                <i data-lucide="arrow-left"></i>
+                <span>Narration</span>
+              </button>
+              <div class="subtab-title-wrapper">
+                <div class="tab-title-edit-container">
+                  <h2 class="subtab-title-text">Monthly Backups</h2>
+                  <span class="subtab-group-badge badge-a">Group A</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="meta-container">
+              <div class="ref-container">
+                <span class="ref-label">PERIOD:</span>
+                <select id="backupMonthSelect" class="ref-input backup-month-select" title="Filter backups by month or custom date range"></select>
+              </div>
+              <div id="backupCustomDateRange" class="backup-custom-date-range hidden">
+                <div class="ref-container">
+                  <span class="ref-label">FROM:</span>
+                  <input type="date" id="backupFromDateInput" class="ref-input" title="Start date">
+                </div>
+                <div class="ref-container">
+                  <span class="ref-label">TO:</span>
+                  <input type="date" id="backupToDateInput" class="ref-input" title="End date">
+                </div>
+              </div>
+            </div>
+
+            <div class="table-actions" data-html2canvas-ignore="true">
+              <button id="openManualBackupModalBtn" class="btn btn-primary btn-sm" title="Add a manual backup entry">
+                <i data-lucide="plus-circle"></i>
+                <span>Manual Entry</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Dynamic Group A Sub-Tabs Navigation inside Backups -->
+          <div id="backupSubTabsBar" class="backup-subtabs-bar" data-html2canvas-ignore="true">
+            <!-- Dynamically populated Group A sub-tabs -->
+          </div>
+
+          <!-- Monthly Grand Totals Metric Cards -->
+          <div id="backupMetricsArea" class="subtab-metrics-container">
+            <div class="metric-card">
+              <span class="metric-card-label">Active Backup Tab</span>
+              <span class="metric-card-val" id="backupActiveTabNameVal">—</span>
+            </div>
+            <div class="metric-card">
+              <span class="metric-card-label">Saved Entries</span>
+              <span class="metric-card-val" id="backupEntryCountVal">0</span>
+            </div>
+            <div class="metric-card highlight">
+              <span class="metric-card-label">Grand Total (Column 3)</span>
+              <span class="metric-card-val" id="backupGrandCol3Val">0</span>
+            </div>
+            <div class="metric-card highlight loss-card">
+              <span class="metric-card-label">Grand Total (Net Loss)</span>
+              <span class="metric-card-val" id="backupGrandLossVal">0</span>
+            </div>
+          </div>
+
+          <!-- Backup Log Table -->
+          <div class="table-responsive">
+            <table class="ledger-table backup-ledger-table" id="backupLogTable">
+              <thead>
+                <tr>
+                  <th class="col-num-th">No.</th>
+                  <th style="width: 170px;">Date</th>
+                  <th class="col-val-th">Column 3 Total</th>
+                  <th class="col-val-th">Net Loss</th>
+                  <th style="width: 110px; text-align: center;">Source</th>
+                  <th class="col-action-th no-capture-cell" data-html2canvas-ignore="true">Action</th>
+                </tr>
+              </thead>
+              <tbody id="backupLogTableBody">
+                <!-- Dynamically populated chronological backup rows -->
+              </tbody>
+              <tfoot id="backupLogTableFoot">
+                <tr class="summary-tr" style="background-color: rgba(214, 107, 48, 0.06);">
+                  <td colspan="2" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">MONTHLY GRAND TOTAL</td>
+                  <td class="summary-value-cell" id="backupFootCol3Total" style="text-align: right; font-weight: 800; color: var(--primary-color);">0</td>
+                  <td class="summary-value-cell" id="backupFootNetLossTotal" style="text-align: right; font-weight: 900; color: #c2410c;">0</td>
+                  <td class="summary-value-cell"></td>
+                  <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </div>
 
       </main>
@@ -308,6 +407,36 @@
           <button id="cancelModalBtn" class="btn btn-outline">Cancel</button>
           <button id="confirmModalBtn" class="btn btn-danger">Confirm</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Manual Entry / Edit Backup Record Modal -->
+    <div id="manualBackupModal" class="modal-overlay hidden" data-html2canvas-ignore="true">
+      <div class="modal-card manual-backup-modal-card">
+        <div class="modal-header">
+          <div class="modal-icon backup-icon">
+            <i data-lucide="calendar-plus"></i>
+          </div>
+          <h3 id="manualBackupModalTitle">Manual Backup Entry</h3>
+        </div>
+        <form id="manualBackupForm" class="manual-backup-form">
+          <div class="form-field">
+            <label for="manualBackupDateInput">Date</label>
+            <input type="date" id="manualBackupDateInput" class="ref-input" required>
+          </div>
+          <div class="form-field">
+            <label for="manualBackupCol3Input">Column 3 Total</label>
+            <input type="text" inputmode="decimal" id="manualBackupCol3Input" class="ref-input mono-input" placeholder="e.g. 12.450" required>
+          </div>
+          <div class="form-field">
+            <label for="manualBackupLossInput">Net Loss</label>
+            <input type="text" inputmode="decimal" id="manualBackupLossInput" class="ref-input mono-input" placeholder="e.g. 0.325" required>
+          </div>
+          <div class="modal-actions">
+            <button type="button" id="cancelManualBackupBtn" class="btn btn-outline">Cancel</button>
+            <button type="submit" id="saveManualBackupBtn" class="btn btn-primary">Save Entry</button>
+          </div>
+        </form>
       </div>
     </div>
 
