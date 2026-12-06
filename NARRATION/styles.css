@@ -2470,3 +2470,19 @@ tr.drag-over-bottom td {
   font-family: 'JetBrains Mono', monospace;
   font-weight: 600;
 }
+
+.btn.is-loading,
+.btn-icon.is-loading {
+  opacity: 0.72;
+  pointer-events: none;
+  cursor: wait;
+}
+
+.spin-icon {
+  animation: narrationSpin 0.8s linear infinite;
+}
+
+@keyframes narrationSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

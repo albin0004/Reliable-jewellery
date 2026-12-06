@@ -188,8 +188,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const modalTitle = document.getElementById('modalTitle');
   const modalMessageText = document.getElementById('modalMessageText');
   const cancelModalBtn = document.getElementById('cancelModalBtn');
+  const altModalBtn = document.getElementById('altModalBtn');
   const confirmModalBtn = document.getElementById('confirmModalBtn');
   let modalConfirmCallback = null;
+  let modalAltCallback = null;
 
   // --- Per-Tab Isolated Undo System Engine (>= 25 Actions per Tab) ---
   const MAX_UNDO_STACK_SIZE = 50; // At least 25 actions supported per tab (capacity 50)
@@ -501,6 +503,17 @@ document.addEventListener('DOMContentLoaded', () => {
       confirmModalBtn.textContent = options.confirmText || 'Confirm';
       confirmModalBtn.className = `btn ${options.confirmClass || 'btn-danger'}`;
     }
+    if (altModalBtn) {
+      if (options.altText && typeof options.onAlt === 'function') {
+        altModalBtn.textContent = options.altText;
+        altModalBtn.className = `btn ${options.altClass || 'btn-secondary'}`;
+        altModalBtn.classList.remove('hidden');
+        modalAltCallback = options.onAlt;
+      } else {
+        altModalBtn.classList.add('hidden');
+        modalAltCallback = null;
+      }
+    }
     modalConfirmCallback = onConfirm;
     confirmModal.classList.remove('hidden');
   }
@@ -509,13 +522,25 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!confirmModal) return;
     confirmModal.classList.add('hidden');
     modalConfirmCallback = null;
+    modalAltCallback = null;
     if (confirmModalBtn) {
       confirmModalBtn.textContent = 'Confirm';
       confirmModalBtn.className = 'btn btn-danger';
     }
+    if (altModalBtn) {
+      altModalBtn.classList.add('hidden');
+    }
   }
 
   if (cancelModalBtn) cancelModalBtn.addEventListener('click', hideConfirmModal);
+  if (altModalBtn) {
+    altModalBtn.addEventListener('click', () => {
+      if (typeof modalAltCallback === 'function') {
+        modalAltCallback();
+      }
+      hideConfirmModal();
+    });
+  }
   if (confirmModalBtn) {
     confirmModalBtn.addEventListener('click', () => {
       if (typeof modalConfirmCallback === 'function') {
@@ -4151,6 +4176,31 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function setButtonLoading(btn, isLoading, loadingText) {
+    if (!btn) return;
+    if (isLoading) {
+      if (!btn.dataset.origHtml) {
+        btn.dataset.origHtml = btn.innerHTML;
+      }
+      btn.disabled = true;
+      btn.classList.add('is-loading');
+      if (loadingText) {
+        btn.innerHTML = `<i data-lucide="loader-2" class="spin-icon"></i><span>${loadingText}</span>`;
+      } else {
+        btn.innerHTML = `<i data-lucide="loader-2" class="spin-icon"></i>`;
+      }
+      refreshIcons(btn);
+    } else {
+      btn.disabled = false;
+      btn.classList.remove('is-loading');
+      if (btn.dataset.origHtml) {
+        btn.innerHTML = btn.dataset.origHtml;
+        delete btn.dataset.origHtml;
+        refreshIcons(btn);
+      }
+    }
+  }
+
   function saveGroupABackupsAndSync() {
     const serialized = serializeGroupABackups();
     const payload = {
@@ -4174,28 +4224,50 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (e) {}
     }
 
-    if (firebaseBackupsRef) {
-      isBackupsLocalUpdate = true;
-      firebaseBackupsRef.set(payload).catch((err) => {
-        console.warn('Firebase backups node save warning:', err);
-      }).finally(() => {
-        isBackupsLocalUpdate = false;
-      });
-    }
+    // Run backend synchronization asynchronously so UI updates optimistically
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        const tasks = [];
 
-    // Also persist inside main Firebase database node & flush immediately
-    saveStateAndSync();
-    flushPendingSync();
+        if (firebaseBackupsRef) {
+          isBackupsLocalUpdate = true;
+          tasks.push(
+            firebaseBackupsRef.set(payload).catch((err) => {
+              console.warn('Firebase backups node save warning:', err);
+            }).finally(() => {
+              isBackupsLocalUpdate = false;
+            })
+          );
+        }
 
-    if (supabaseRealtimeChannel) {
-      try {
-        supabaseRealtimeChannel.send({
-          type: 'broadcast',
-          event: 'backups_update',
-          payload
-        });
-      } catch (e) {}
-    }
+        if (firebaseDbRef) {
+          const fullPayload = getSerializedState();
+          isLocalUpdate = true;
+          tasks.push(
+            firebaseDbRef.set(fullPayload).catch((err) => {
+              console.warn('Firebase main node backup sync warning:', err);
+            }).finally(() => {
+              isLocalUpdate = false;
+            })
+          );
+        }
+
+        if (supabaseRealtimeChannel) {
+          try {
+            const res = supabaseRealtimeChannel.send({
+              type: 'broadcast',
+              event: 'backups_update',
+              payload
+            });
+            if (res && typeof res.then === 'function') {
+              tasks.push(res.catch(() => {}));
+            }
+          } catch (e) {}
+        }
+
+        Promise.all(tasks).finally(resolve);
+      }, 0);
+    });
   }
 
   function applyIncomingBackups(data) {
@@ -4241,7 +4313,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function addBackupRecord(tabId, { date, tabName, totalCol3, netLoss, isManual }) {
-    if (!isSafeBackupTabKey(tabId)) return null;
+    if (!isSafeBackupTabKey(tabId)) return { entry: null, syncPromise: Promise.resolve() };
     const list = groupABackupsMap.get(tabId) || [];
     const entry = {
       id: 'bkp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
@@ -4254,35 +4326,40 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     list.push(entry);
     groupABackupsMap.set(tabId, list);
-    saveGroupABackupsAndSync();
-    return entry;
+    const syncPromise = saveGroupABackupsAndSync();
+    return { entry, syncPromise };
   }
 
-  function updateBackupRecord(tabId, entryId, { date, totalCol3, netLoss }) {
-    if (!isSafeBackupTabKey(tabId)) return false;
+  function updateBackupRecord(tabId, entryId, { date, totalCol3, netLoss, isManual }) {
+    if (!isSafeBackupTabKey(tabId)) return { updated: false, syncPromise: Promise.resolve() };
     const list = groupABackupsMap.get(tabId);
-    if (!Array.isArray(list)) return false;
+    if (!Array.isArray(list)) return { updated: false, syncPromise: Promise.resolve() };
     const item = list.find(e => e.id === entryId);
-    if (!item) return false;
+    if (!item) return { updated: false, syncPromise: Promise.resolve() };
 
     item.date = String(date || '');
     item.totalCol3 = cleanFloat(totalCol3);
     item.netLoss = cleanFloat(netLoss);
+    if (typeof isManual === 'boolean') {
+      item.isManual = isManual;
+    }
     item.updatedAt = Date.now();
-    saveGroupABackupsAndSync();
-    return true;
+    const syncPromise = saveGroupABackupsAndSync();
+    return { updated: true, syncPromise };
   }
 
   function deleteBackupRecord(tabId, entryId) {
-    if (!isSafeBackupTabKey(tabId)) return;
+    if (!isSafeBackupTabKey(tabId)) return Promise.resolve();
     const list = groupABackupsMap.get(tabId);
-    if (!Array.isArray(list)) return;
+    if (!Array.isArray(list)) return Promise.resolve();
     groupABackupsMap.set(tabId, list.filter(e => e.id !== entryId));
-    saveGroupABackupsAndSync();
+    return saveGroupABackupsAndSync();
   }
 
   function handleSaveSubTabToBackup() {
     if (!currentView.startsWith('tab')) return;
+    if (subTabSaveBackupBtn && subTabSaveBackupBtn.disabled) return;
+
     const cfg = tabsConfig.find(t => t.id === currentView);
     if (!cfg || cfg.group !== 'A') return;
 
@@ -4296,28 +4373,70 @@ document.addEventListener('DOMContentLoaded', () => {
     const netLossVal = subResult.hasData ? cleanFloat(subResult.netLoss) : 0;
 
     const existingForDate = getBackupListForTab(currentView).filter(e => e.date === dateVal);
-    const duplicateNote = existingForDate.length > 0
-      ? `\n\nNote: ${existingForDate.length} backup record(s) already exist for ${dateVal}. Saving will add another entry.`
-      : '';
     const emptyNote = !subResult.hasData
       ? '\n\nWarning: No numeric entries found in this tab (values will be saved as 0).'
       : '';
 
-    showConfirmModal(
-      `Save Backup — ${tabName}`,
-      `Date: ${dateVal} | Column 3 Total: ${formatExact(col3Total)} | Net Loss: ${formatExact(netLossVal)}${duplicateNote}${emptyNote}`,
-      () => {
-        addBackupRecord(currentView, {
+    const executeBackupAction = (mode, targetEntryId = null) => {
+      setButtonLoading(subTabSaveBackupBtn, true, 'Saving...');
+
+      let syncPromise = Promise.resolve();
+      if (mode === 'update' && targetEntryId) {
+        const res = updateBackupRecord(currentView, targetEntryId, {
+          date: dateVal,
+          totalCol3: col3Total,
+          netLoss: netLossVal,
+          isManual: false
+        });
+        syncPromise = res.syncPromise;
+        showToast(`Existing backup updated for "${tabName}" (${dateVal}).`);
+      } else {
+        const res = addBackupRecord(currentView, {
           date: dateVal,
           tabName,
           totalCol3: col3Total,
           netLoss: netLossVal,
           isManual: false
         });
-        showToast(`Backup saved for "${tabName}" (${dateVal}).`);
-      },
-      { confirmText: 'Save Backup', confirmClass: 'btn-primary' }
-    );
+        syncPromise = res.syncPromise;
+        showToast(
+          mode === 'append'
+            ? `New backup entry appended for "${tabName}" (${dateVal}).`
+            : `Backup saved for "${tabName}" (${dateVal}).`
+        );
+      }
+
+      if (currentView === 'backups') {
+        renderBackupsView();
+      }
+
+      syncPromise.finally(() => {
+        setButtonLoading(subTabSaveBackupBtn, false);
+      });
+    };
+
+    if (existingForDate.length > 0) {
+      const latestExisting = existingForDate[existingForDate.length - 1];
+      showConfirmModal(
+        `Duplicate Date — ${tabName}`,
+        `A backup record already exists for ${dateVal} (Col 3: ${formatExact(latestExisting.totalCol3)}, Net Loss: ${formatExact(latestExisting.netLoss)}).\n\nNew values — Column 3 Total: ${formatExact(col3Total)} | Net Loss: ${formatExact(netLossVal)}${emptyNote}\n\nWould you like to update the existing entry or append a new one?`,
+        () => executeBackupAction('update', latestExisting.id),
+        {
+          confirmText: 'Update Existing',
+          confirmClass: 'btn-primary',
+          altText: 'Append New',
+          altClass: 'btn-secondary',
+          onAlt: () => executeBackupAction('append')
+        }
+      );
+    } else {
+      showConfirmModal(
+        `Save Backup — ${tabName}`,
+        `Date: ${dateVal} | Column 3 Total: ${formatExact(col3Total)} | Net Loss: ${formatExact(netLossVal)}${emptyNote}`,
+        () => executeBackupAction('create'),
+        { confirmText: 'Save Backup', confirmClass: 'btn-primary' }
+      );
+    }
   }
 
   function renderBackupsView() {
@@ -4534,14 +4653,20 @@ document.addEventListener('DOMContentLoaded', () => {
             openManualBackupModal(entry);
           });
 
-          actionTd.querySelector('.delete-backup-btn').addEventListener('click', () => {
+          const deleteBtn = actionTd.querySelector('.delete-backup-btn');
+          deleteBtn.addEventListener('click', () => {
+            if (deleteBtn.disabled) return;
             showConfirmModal(
               'Delete Backup Entry?',
               `Remove the backup record for ${entry.date} (Col 3: ${formatExact(entry.totalCol3)}, Net Loss: ${formatExact(entry.netLoss)}) from ${activeTabName}?`,
               () => {
-                deleteBackupRecord(activeBackupTabId, entry.id);
+                setButtonLoading(deleteBtn, true);
+                const syncPromise = deleteBackupRecord(activeBackupTabId, entry.id);
                 renderBackupsView();
                 showToast('Backup entry deleted.');
+                syncPromise.finally(() => {
+                  setButtonLoading(deleteBtn, false);
+                });
               }
             );
           });
@@ -4659,25 +4784,33 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      const saveManualBtn = document.getElementById('saveManualBackupBtn');
+      if (saveManualBtn && saveManualBtn.disabled) return;
+
       const cfg = getGroupATabs().find(t => t.id === activeBackupTabId);
       const tabName = state.tabsMeta[activeBackupTabId]?.name || cfg?.defaultName || 'Tab';
 
+      setButtonLoading(saveManualBtn, true, 'Saving...');
+
+      let syncPromise = Promise.resolve();
       if (editingBackupEntryId) {
-        updateBackupRecord(activeBackupTabId, editingBackupEntryId, {
+        const res = updateBackupRecord(activeBackupTabId, editingBackupEntryId, {
           date: dateVal,
           totalCol3: col3Raw,
           netLoss: lossRaw
         });
+        syncPromise = res.syncPromise;
         showToast('Backup entry updated.');
       } else {
-        addBackupRecord(activeBackupTabId, {
+        const res = addBackupRecord(activeBackupTabId, {
           date: dateVal,
           tabName,
           totalCol3: col3Raw,
           netLoss: lossRaw,
           isManual: true
         });
-        if (selectedBackupMonth !== 'ALL' && dateVal.slice(0, 7) !== selectedBackupMonth) {
+        syncPromise = res.syncPromise;
+        if (selectedBackupMonth !== 'ALL' && selectedBackupMonth !== 'CUSTOM' && dateVal.slice(0, 7) !== selectedBackupMonth) {
           selectedBackupMonth = dateVal.slice(0, 7);
         }
         showToast(`Manual entry added for "${tabName}" (${dateVal}).`);
@@ -4685,6 +4818,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       closeManualBackupModal();
       renderBackupsView();
+
+      syncPromise.finally(() => {
+        setButtonLoading(saveManualBtn, false);
+      });
     });
   }
 
