@@ -4143,18 +4143,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function serializeGroupABackups() {
-    const obj = Object.create(null);
+    const entries = [];
     for (const [key, list] of groupABackupsMap.entries()) {
       if (isSafeBackupTabKey(key) && Array.isArray(list)) {
-        Object.defineProperty(obj, key, {
-          value: list.slice(),
-          enumerable: true,
-          configurable: true,
-          writable: true
-        });
+        entries.push([key, list.slice()]);
       }
     }
-    return obj;
+    return Object.fromEntries(entries);
   }
 
   function getBackupListForTab(tabId) {
@@ -4226,46 +4221,62 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Run backend synchronization asynchronously so UI updates optimistically
     return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+
+      // Safety timeout so button loading state never hangs if network/Firebase stalls
+      setTimeout(done, 2000);
+
       setTimeout(() => {
-        const tasks = [];
+        try {
+          const tasks = [];
 
-        if (firebaseBackupsRef) {
-          isBackupsLocalUpdate = true;
-          tasks.push(
-            firebaseBackupsRef.set(payload).catch((err) => {
-              console.warn('Firebase backups node save warning:', err);
-            }).finally(() => {
-              isBackupsLocalUpdate = false;
-            })
-          );
+          if (firebaseBackupsRef) {
+            isBackupsLocalUpdate = true;
+            tasks.push(
+              Promise.resolve(firebaseBackupsRef.set(payload)).catch((err) => {
+                console.warn('Firebase backups node save warning:', err);
+              }).finally(() => {
+                isBackupsLocalUpdate = false;
+              })
+            );
+          }
+
+          if (firebaseDbRef) {
+            const fullPayload = getSerializedState();
+            isLocalUpdate = true;
+            tasks.push(
+              Promise.resolve(firebaseDbRef.set(fullPayload)).catch((err) => {
+                console.warn('Firebase main node backup sync warning:', err);
+              }).finally(() => {
+                isLocalUpdate = false;
+              })
+            );
+          }
+
+          if (supabaseRealtimeChannel) {
+            try {
+              const res = supabaseRealtimeChannel.send({
+                type: 'broadcast',
+                event: 'backups_update',
+                payload
+              });
+              if (res && typeof res.then === 'function') {
+                tasks.push(res.catch(() => {}));
+              }
+            } catch (e) {}
+          }
+
+          Promise.all(tasks).finally(done);
+        } catch (err) {
+          console.warn('Backup sync dispatch error:', err);
+          done();
         }
-
-        if (firebaseDbRef) {
-          const fullPayload = getSerializedState();
-          isLocalUpdate = true;
-          tasks.push(
-            firebaseDbRef.set(fullPayload).catch((err) => {
-              console.warn('Firebase main node backup sync warning:', err);
-            }).finally(() => {
-              isLocalUpdate = false;
-            })
-          );
-        }
-
-        if (supabaseRealtimeChannel) {
-          try {
-            const res = supabaseRealtimeChannel.send({
-              type: 'broadcast',
-              event: 'backups_update',
-              payload
-            });
-            if (res && typeof res.then === 'function') {
-              tasks.push(res.catch(() => {}));
-            }
-          } catch (e) {}
-        }
-
-        Promise.all(tasks).finally(resolve);
       }, 0);
     });
   }
