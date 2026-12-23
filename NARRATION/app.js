@@ -60,6 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
     TABS_DATA: 'narration_tabs_data_v9',
     RESERVED_SHADES: 'narration_reserved_shades_v9',
     GROUP_A_BACKUPS: 'narration_group_a_backups_v1',
+    ITEM_PHOTOS: 'narration_item_photos_v1',
     // Fallback legacy keys
     LEGACY_ROWS_V8: 'narration_reconciliation_rows_v8',
     LEGACY_META_V8: 'narration_tabs_meta_v8',
@@ -140,9 +141,344 @@ document.addEventListener('DOMContentLoaded', () => {
   const subTabResetBtn = document.getElementById('subTabResetBtn');
   const subTabDeleteTabBtn = document.getElementById('subTabDeleteTabBtn');
   const subTabMetricsArea = document.getElementById('subTabMetricsArea');
+  const subTabTable = document.getElementById('subTabTable');
   const subTabTableHead = document.getElementById('subTabTableHead');
   const subTabTableBody = document.getElementById('subTabTableBody');
   const subTabTableFoot = document.getElementById('subTabTableFoot');
+
+  // Group A Item Photo Upload, Crop & Hover Preview Elements
+  const itemPhotoFileInput = document.getElementById('itemPhotoFileInput');
+  const photoHoverPreview = document.getElementById('photoHoverPreview');
+  const photoHoverPreviewImg = document.getElementById('photoHoverPreviewImg');
+  const photoHoverPreviewCaption = document.getElementById('photoHoverPreviewCaption');
+  const photoCropModal = document.getElementById('photoCropModal');
+  const photoCropImage = document.getElementById('photoCropImage');
+  const cancelPhotoCropBtn = document.getElementById('cancelPhotoCropBtn');
+  const savePhotoCropBtn = document.getElementById('savePhotoCropBtn');
+  const cropRotateLeftBtn = document.getElementById('cropRotateLeftBtn');
+  const cropRotateRightBtn = document.getElementById('cropRotateRightBtn');
+  const cropZoomInBtn = document.getElementById('cropZoomInBtn');
+  const cropZoomOutBtn = document.getElementById('cropZoomOutBtn');
+  const cropResetBtn = document.getElementById('cropResetBtn');
+
+  // Photo Store & Cropper State
+  let itemPhotosCache = {};
+  try {
+    const savedPhotos = localStorage.getItem(STORAGE_KEYS.ITEM_PHOTOS);
+    if (savedPhotos) {
+      itemPhotosCache = JSON.parse(savedPhotos) || {};
+    }
+  } catch (e) {
+    itemPhotosCache = {};
+  }
+  let firebasePhotosRef = null;
+  let activeCropper = null;
+  let pendingPhotoTarget = null; // { tabId, rowIndex }
+  let pendingRawPhotoDataUrl = '';
+
+  function persistItemPhotosToStorage() {
+    try {
+      localStorage.setItem(STORAGE_KEYS.ITEM_PHOTOS, JSON.stringify(itemPhotosCache));
+    } catch (e) {
+      console.warn('LocalStorage photo cache warning:', e);
+    }
+  }
+
+  function saveItemPhotoToDb(photoId, dataUrl) {
+    if (!photoId || !dataUrl) return;
+    itemPhotosCache[photoId] = dataUrl;
+    persistItemPhotosToStorage();
+    if (firebasePhotosRef) {
+      firebasePhotosRef.child(photoId).set({
+        dataUrl,
+        updatedAt: Date.now()
+      }).catch(err => {
+        console.error('Firebase photo save error:', err);
+      });
+    }
+  }
+
+  function deleteItemPhotoFromDb(photoId) {
+    if (!photoId) return;
+    delete itemPhotosCache[photoId];
+    persistItemPhotosToStorage();
+    if (firebasePhotosRef) {
+      firebasePhotosRef.child(photoId).remove().catch(err => {
+        console.error('Firebase photo delete error:', err);
+      });
+    }
+  }
+
+  function isPhotoReferencedAnywhere(photoId) {
+    if (!photoId) return false;
+
+    if (state.tabsData && typeof state.tabsData === 'object') {
+      const tabKeys = Object.keys(state.tabsData);
+      for (let i = 0; i < tabKeys.length; i++) {
+        const rows = state.tabsData[tabKeys[i]];
+        if (!Array.isArray(rows)) continue;
+        for (let j = 0; j < rows.length; j++) {
+          if (rows[j] && rows[j].photoId === photoId) {
+            return true;
+          }
+        }
+      }
+    }
+
+    if (typeof groupABackupsMap !== 'undefined' && groupABackupsMap instanceof Map) {
+      for (const list of groupABackupsMap.values()) {
+        if (!Array.isArray(list)) continue;
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
+          if (entry && Array.isArray(entry.photos)) {
+            if (entry.photos.some(p => p && p.photoId === photoId)) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  function deleteItemPhotoIfUnused(photoId) {
+    if (!photoId) return;
+    if (!isPhotoReferencedAnywhere(photoId)) {
+      deleteItemPhotoFromDb(photoId);
+    }
+  }
+
+  function deletePhotosForRows(rows) {
+    if (!Array.isArray(rows)) return;
+    const ids = rows.map(r => (r && r.photoId) ? r.photoId : '').filter(Boolean);
+    rows.forEach(r => {
+      if (r && r.photoId) {
+        delete r.photoId;
+      }
+    });
+    ids.forEach(id => deleteItemPhotoIfUnused(id));
+  }
+
+  function hidePhotoHoverPreview() {
+    if (!photoHoverPreview) return;
+    photoHoverPreview.classList.add('hidden');
+  }
+
+  document.addEventListener('pointermove', (e) => {
+    if (!photoHoverPreview || photoHoverPreview.classList.contains('hidden')) return;
+    if (!e.target || !e.target.closest || !e.target.closest('.photo-thumb-wrap, .backup-photo-thumb')) {
+      hidePhotoHoverPreview();
+    }
+  });
+  document.addEventListener('mouseleave', hidePhotoHoverPreview);
+  window.addEventListener('scroll', hidePhotoHoverPreview, true);
+  window.addEventListener('blur', hidePhotoHoverPreview);
+
+  function positionPhotoHoverPreview(clientX, clientY) {
+    if (!photoHoverPreview || photoHoverPreview.classList.contains('hidden')) return;
+    const pad = 14;
+    const rect = photoHoverPreview.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = clientX + pad;
+    let top = clientY - rect.height / 2;
+
+    if (left + rect.width + 8 > vw) {
+      left = clientX - rect.width - pad;
+    }
+    if (left < 8) left = 8;
+    if (top + rect.height + 8 > vh) {
+      top = vh - rect.height - 8;
+    }
+    if (top < 8) top = 8;
+
+    photoHoverPreview.style.left = `${left}px`;
+    photoHoverPreview.style.top = `${top}px`;
+  }
+
+  function showPhotoHoverPreview(photoId, captionText, clientX, clientY) {
+    if (!photoHoverPreview || !photoHoverPreviewImg) return;
+    const dataUrl = itemPhotosCache[photoId];
+    if (!dataUrl) return;
+    photoHoverPreviewImg.src = dataUrl;
+    if (photoHoverPreviewCaption) {
+      const cleanCaption = (captionText || '').trim();
+      if (cleanCaption) {
+        photoHoverPreviewCaption.textContent = cleanCaption;
+        photoHoverPreviewCaption.classList.remove('hidden');
+      } else {
+        photoHoverPreviewCaption.textContent = '';
+        photoHoverPreviewCaption.classList.add('hidden');
+      }
+    }
+    photoHoverPreview.classList.remove('hidden');
+    positionPhotoHoverPreview(clientX, clientY);
+  }
+
+  function openPhotoPickerForRow(tabId, rowIndex) {
+    if (!itemPhotoFileInput) return;
+    pendingPhotoTarget = { tabId, rowIndex };
+    itemPhotoFileInput.value = '';
+    itemPhotoFileInput.click();
+  }
+
+  function closePhotoCropModal() {
+    if (activeCropper) {
+      activeCropper.destroy();
+      activeCropper = null;
+    }
+    if (photoCropModal) photoCropModal.classList.add('hidden');
+    if (photoCropImage) photoCropImage.src = '';
+    pendingRawPhotoDataUrl = '';
+    pendingPhotoTarget = null;
+  }
+
+  function openPhotoCropModal(dataUrl) {
+    if (!photoCropModal || !photoCropImage) return;
+    pendingRawPhotoDataUrl = dataUrl;
+
+    if (activeCropper) {
+      activeCropper.destroy();
+      activeCropper = null;
+    }
+
+    photoCropModal.querySelectorAll('.crop-ratio-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-ratio') === 'free');
+    });
+
+    photoCropModal.classList.remove('hidden');
+    refreshIcons(photoCropModal);
+
+    photoCropImage.onload = () => {
+      if (typeof window.Cropper !== 'undefined') {
+        activeCropper = new window.Cropper(photoCropImage, {
+          viewMode: 1,
+          autoCropArea: 0.85,
+          responsive: true,
+          background: false,
+          movable: true,
+          zoomable: true,
+          rotatable: true
+        });
+      }
+    };
+    photoCropImage.src = dataUrl;
+  }
+
+  function commitCroppedPhoto() {
+    if (!pendingPhotoTarget) {
+      closePhotoCropModal();
+      return;
+    }
+    const { tabId, rowIndex } = pendingPhotoTarget;
+    const rows = state.tabsData[tabId];
+    if (!Array.isArray(rows) || !rows[rowIndex]) {
+      closePhotoCropModal();
+      return;
+    }
+
+    const finalizeWithDataUrl = (croppedDataUrl) => {
+      recordTabUndoState(tabId);
+      const existingRow = rows[rowIndex];
+      const oldPhotoId = existingRow.photoId || '';
+      const newPhotoId = 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+
+      saveItemPhotoToDb(newPhotoId, croppedDataUrl);
+      existingRow.photoId = newPhotoId;
+
+      if (oldPhotoId) {
+        deleteItemPhotoIfUnused(oldPhotoId);
+      }
+
+      invalidateSubTab(tabId);
+      if (currentView === tabId) {
+        renderActiveSubTabView();
+      }
+      saveStateAndSync();
+      closePhotoCropModal();
+      showToast('Photo cropped & saved.');
+    };
+
+    if (activeCropper) {
+      const canvas = activeCropper.getCroppedCanvas({
+        maxWidth: 480,
+        maxHeight: 480,
+        imageSmoothingEnabled: true,
+        imageSmoothingQuality: 'high'
+      });
+      if (canvas) {
+        finalizeWithDataUrl(canvas.toDataURL('image/jpeg', 0.78));
+        return;
+      }
+    }
+
+    // Fallback resize if Cropper.js didn't load
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 480;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      finalizeWithDataUrl(c.toDataURL('image/jpeg', 0.78));
+    };
+    img.src = pendingRawPhotoDataUrl;
+  }
+
+  if (itemPhotoFileInput) {
+    itemPhotoFileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        showToast('Please select a valid image file.', true);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        if (ev.target && ev.target.result) {
+          openPhotoCropModal(ev.target.result);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  if (photoCropModal) {
+    photoCropModal.querySelectorAll('.crop-ratio-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        photoCropModal.querySelectorAll('.crop-ratio-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (activeCropper) {
+          const r = btn.getAttribute('data-ratio');
+          activeCropper.setAspectRatio(r === 'free' ? NaN : parseFloat(r));
+        }
+      });
+    });
+    if (cropRotateLeftBtn) cropRotateLeftBtn.addEventListener('click', () => activeCropper && activeCropper.rotate(-90));
+    if (cropRotateRightBtn) cropRotateRightBtn.addEventListener('click', () => activeCropper && activeCropper.rotate(90));
+    if (cropZoomInBtn) cropZoomInBtn.addEventListener('click', () => activeCropper && activeCropper.zoom(0.15));
+    if (cropZoomOutBtn) cropZoomOutBtn.addEventListener('click', () => activeCropper && activeCropper.zoom(-0.15));
+    if (cropResetBtn) cropResetBtn.addEventListener('click', () => activeCropper && activeCropper.reset());
+    if (cancelPhotoCropBtn) cancelPhotoCropBtn.addEventListener('click', closePhotoCropModal);
+    if (savePhotoCropBtn) savePhotoCropBtn.addEventListener('click', commitCroppedPhoto);
+    photoCropModal.addEventListener('click', (e) => {
+      if (e.target === photoCropModal) closePhotoCropModal();
+    });
+  }
 
   // Backups View Elements
   const backupsView = document.getElementById('backupsView');
@@ -252,7 +588,16 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!previousState) return false;
 
     // Restore tab data and meta strictly limited to this tab
-    state.tabsData[tabId] = JSON.parse(JSON.stringify(previousState.data || []));
+    const restoredRows = JSON.parse(JSON.stringify(previousState.data || []));
+    restoredRows.forEach(r => {
+      if (r && r.photoId && r._undoPhotoDataUrl) {
+        saveItemPhotoToDb(r.photoId, r._undoPhotoDataUrl);
+      }
+      if (r && '_undoPhotoDataUrl' in r) {
+        delete r._undoPhotoDataUrl;
+      }
+    });
+    state.tabsData[tabId] = restoredRows;
     if (previousState.meta) {
       state.tabsMeta[tabId] = JSON.parse(JSON.stringify(previousState.meta));
     }
@@ -706,7 +1051,8 @@ document.addEventListener('DOMContentLoaded', () => {
         tabsConfig.forEach((t, idx) => { t.num = idx + 1; });
         state.tabsConfig = tabsConfig;
 
-        // Clean up metadata & data
+        // Clean up metadata & data (and delete any stored photos from DB)
+        deletePhotosForRows(state.tabsData[tabId]);
         delete state.tabsMeta[tabId];
         delete state.tabsData[tabId];
         delete tabUndoStacks[tabId];
@@ -1394,6 +1740,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function renderSubTabTableHead(cfg) {
     if (!subTabTableHead) return;
+    if (subTabTable) subTabTable.setAttribute('data-tab-group', cfg.group);
     if (subTabTableHead.getAttribute('data-tab-group') === cfg.group) return;
     subTabTableHead.setAttribute('data-tab-group', cfg.group);
 
@@ -1402,6 +1749,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <tr>
           <th class="col-num-th">No.</th>
           <th class="col-narration-th" data-col-idx="1">Item Name</th>
+          <th class="col-photo-th">Photo</th>
           <th class="col-val-th" data-col-idx="2">2</th>
           <th class="col-val-th" data-col-idx="3">3</th>
           <th class="col-val-th" data-col-idx="4">4</th>
@@ -1476,10 +1824,29 @@ document.addEventListener('DOMContentLoaded', () => {
       const col4Val = r.col4 !== '' && r.col4 !== undefined && r.col4 !== null ? r.col4 : '';
 
       if (cfg.group === 'A') {
+        const photoId = r.photoId || '';
+        const photoSrc = photoId ? (itemPhotosCache[photoId] || '') : '';
+        const hasValidPhoto = Boolean(photoId && photoSrc);
+        const photoCellHtml = hasValidPhoto
+          ? `<div class="photo-cell-inner">
+               <div class="photo-thumb-wrap" data-photo-id="${photoId}" title="Hover to preview • Click to replace/crop">
+                 <img class="photo-thumb-img" data-photo-id="${photoId}" src="${photoSrc}" alt="Item photo">
+                 <button type="button" class="photo-remove-btn" title="Remove photo" aria-label="Remove photo">&times;</button>
+               </div>
+             </div>`
+          : `<div class="photo-cell-inner">
+               <button type="button" class="photo-upload-btn" title="Upload &amp; crop photo" aria-label="Upload photo">
+                 <i data-lucide="camera"></i>
+               </button>
+             </div>`;
+
         tr.innerHTML = `
           ${rowNumHtml}
           <td data-col-idx="1">
             <textarea class="cell-textarea subtab-col-1" rows="1" placeholder="Item description...">${r.col1 || ''}</textarea>
+          </td>
+          <td class="subtab-photo-cell">
+            ${photoCellHtml}
           </td>
           <td data-col-idx="2">
             <input type="text" inputmode="decimal" class="cell-input subtab-col-2" placeholder="" value="${col2Val}">
@@ -1542,13 +1909,16 @@ document.addEventListener('DOMContentLoaded', () => {
       const col4Input = tr.querySelector('.subtab-col-4');
 
       const handleCellInput = () => {
-        state.tabsData[cfg.id][idx] = {
+        const existingPhotoId = state.tabsData[cfg.id][idx]?.photoId || '';
+        const updatedRow = {
           col1: col1Input?.value || '',
           col2: col2Input?.value || '',
           col3: col3Input?.value || '',
           col4: col4Input ? col4Input.value : '',
           shade: tr.getAttribute('data-row-shade') || ''
         };
+        if (existingPhotoId) updatedRow.photoId = existingPhotoId;
+        state.tabsData[cfg.id][idx] = updatedRow;
 
         handleCellEditingActivity();
         invalidateSubTab(cfg.id);
@@ -1592,12 +1962,85 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       });
 
+      // Group A Photo cell listeners (Upload, Crop, Hover Preview, Remove)
+      if (cfg.group === 'A') {
+        const uploadBtn = tr.querySelector('.photo-upload-btn');
+        if (uploadBtn) {
+          uploadBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openPhotoPickerForRow(cfg.id, idx);
+          });
+        }
+
+        const thumbWrap = tr.querySelector('.photo-thumb-wrap');
+        if (thumbWrap) {
+          const photoId = thumbWrap.getAttribute('data-photo-id');
+          thumbWrap.addEventListener('click', (e) => {
+            if (e.target.closest('.photo-remove-btn')) return;
+            e.stopPropagation();
+            hidePhotoHoverPreview();
+            openPhotoPickerForRow(cfg.id, idx);
+          });
+          thumbWrap.addEventListener('mouseenter', (e) => {
+            showPhotoHoverPreview(photoId, col1Input?.value || '', e.clientX, e.clientY);
+          });
+          thumbWrap.addEventListener('mousemove', (e) => {
+            positionPhotoHoverPreview(e.clientX, e.clientY);
+          });
+          thumbWrap.addEventListener('mouseleave', () => {
+            hidePhotoHoverPreview();
+          });
+        }
+
+        const removePhotoBtn = tr.querySelector('.photo-remove-btn');
+        if (removePhotoBtn) {
+          removePhotoBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            hidePhotoHoverPreview();
+            const rowObj = state.tabsData[cfg.id][idx];
+            if (!rowObj || !rowObj.photoId) return;
+            recordTabUndoState(cfg.id);
+            const stack = tabUndoStacks[cfg.id];
+            if (stack && stack.length > 0) {
+              const lastSnap = stack[stack.length - 1];
+              if (lastSnap?.data?.[idx] && itemPhotosCache[rowObj.photoId]) {
+                lastSnap.data[idx]._undoPhotoDataUrl = itemPhotosCache[rowObj.photoId];
+              }
+            }
+            const removedPhotoId = rowObj.photoId;
+            delete rowObj.photoId;
+            deleteItemPhotoIfUnused(removedPhotoId);
+            invalidateSubTab(cfg.id);
+            renderActiveSubTabView();
+            saveStateAndSync();
+            flushPendingSync();
+            showToast(isPhotoReferencedAnywhere(removedPhotoId)
+              ? 'Photo removed from item (kept in backup).'
+              : 'Photo deleted from database.');
+          });
+        }
+      }
+
       // Delete row button
       tr.querySelector('.subtab-delete-row-btn').addEventListener('click', (e) => {
         e.stopPropagation();
+        hidePhotoHoverPreview();
+        const deletedRow = state.tabsData[cfg.id][idx];
         recordTabUndoState(cfg.id);
+        if (deletedRow?.photoId) {
+          const stack = tabUndoStacks[cfg.id];
+          if (stack && stack.length > 0) {
+            const lastSnap = stack[stack.length - 1];
+            if (lastSnap?.data?.[idx] && itemPhotosCache[deletedRow.photoId]) {
+              lastSnap.data[idx]._undoPhotoDataUrl = itemPhotosCache[deletedRow.photoId];
+            }
+          }
+        }
         clearRowSelection();
         state.tabsData[cfg.id].splice(idx, 1);
+        if (deletedRow?.photoId) {
+          deleteItemPhotoIfUnused(deletedRow.photoId);
+        }
         if (state.tabsData[cfg.id].length === 0) {
           state.tabsData[cfg.id].push({ col1: '', col2: '', col3: '', col4: '', shade: '' });
         }
@@ -1695,21 +2138,21 @@ document.addEventListener('DOMContentLoaded', () => {
       if (cfg.group === 'A') {
         subTabTableFoot.innerHTML = `
           <tr class="summary-tr">
-            <td colspan="2" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">Gold Given</td>
+            <td colspan="3" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">Gold Given</td>
             <td class="summary-value-cell" id="footTotalGiven" style="text-align: right;"></td>
             <td class="summary-value-cell" id="footTotalCol3" style="text-align: right;"></td>
             <td class="summary-value-cell" style="text-align: right;"></td>
             <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
           </tr>
           <tr class="summary-tr" style="background-color: rgba(214, 107, 48, 0.04);">
-            <td colspan="2" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">RECD</td>
+            <td colspan="3" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">RECD</td>
             <td class="summary-value-cell" style="text-align: right;"></td>
             <td class="summary-value-cell" id="footRecd" style="text-align: right; font-weight: 800; color: var(--primary-color);"></td>
             <td class="summary-value-cell" id="footCol4" style="text-align: right; font-weight: 800;"></td>
             <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
           </tr>
           <tr class="summary-tr" style="background-color: rgba(239, 68, 68, 0.06);">
-            <td colspan="4" class="summary-label-cell" id="footLossLabel" style="text-align: right; color: #c2410c;">NET LOSS:</td>
+            <td colspan="5" class="summary-label-cell" id="footLossLabel" style="text-align: right; color: #c2410c;">NET LOSS:</td>
             <td class="summary-value-cell" id="footLossVal" style="text-align: right; font-weight: 900; color: #c2410c; font-size: 0.95rem;"></td>
             <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
           </tr>
@@ -1769,6 +2212,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function switchView(viewId) {
     currentView = viewId;
+    hidePhotoHoverPreview();
     activeEditSnapshot = null;
     activeEditTabId = null;
     clearTimeout(editDebounceTimer);
@@ -2088,6 +2532,7 @@ document.addEventListener('DOMContentLoaded', () => {
         `This action will clear all row entries in "${tabName}" without affecting other tabs or the main Narration sheet.`,
         () => {
           recordTabUndoState(currentView);
+          deletePhotosForRows(state.tabsData[currentView]);
           state.tabsData[currentView] = [
             { col1: '', col2: '', col3: '', col4: '' },
             { col1: '', col2: '', col3: '', col4: '' },
@@ -2291,6 +2736,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const db = firebase.database(narrationApp);
       firebaseDbRef = db.ref('narration_isolated_projects/narration_stock_ledger_v1');
       firebaseBackupsRef = db.ref('narration_isolated_projects/narration_group_a_backups_v1');
+      firebasePhotosRef = db.ref('narration_isolated_projects/narration_item_photos_v1');
 
       const connectedRef = db.ref('.info/connected');
       connectedRef.on('value', (snap) => {
@@ -2324,6 +2770,58 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }, (err) => {
           console.warn('Firebase backups node sync warning:', err);
+        });
+      }
+
+      if (firebasePhotosRef) {
+        firebasePhotosRef.on('value', (snapshot) => {
+          const remotePhotos = snapshot.val() || {};
+          const nextCache = {};
+          Object.keys(remotePhotos).forEach(pId => {
+            const entry = remotePhotos[pId];
+            if (entry && entry.dataUrl) {
+              nextCache[pId] = entry.dataUrl;
+            }
+          });
+          itemPhotosCache = nextCache;
+          persistItemPhotosToStorage();
+
+          // Clean up any orphaned photoIds on rows whose photo no longer exists in Firebase
+          let prunedOrphan = false;
+          if (state.tabsData && typeof state.tabsData === 'object') {
+            Object.keys(state.tabsData).forEach(tId => {
+              const rows = state.tabsData[tId];
+              if (!Array.isArray(rows)) return;
+              rows.forEach(r => {
+                if (r && r.photoId && !itemPhotosCache[r.photoId]) {
+                  delete r.photoId;
+                  prunedOrphan = true;
+                }
+              });
+            });
+          }
+          if (prunedOrphan) {
+            saveStateAndSync();
+          }
+
+          if (currentView && currentView.startsWith('tab')) {
+            const activeCfg = tabsConfig.find(t => t.id === currentView);
+            if (activeCfg && activeCfg.group === 'A') {
+              const isTyping = document.activeElement && subTabContentArea && subTabContentArea.contains(document.activeElement);
+              if (!isTyping) {
+                renderSubTabTableBody(activeCfg, state.tabsData[currentView] || []);
+              } else if (subTabTableBody) {
+                subTabTableBody.querySelectorAll('.photo-thumb-img[data-photo-id]').forEach(img => {
+                  const pid = img.getAttribute('data-photo-id');
+                  if (pid && itemPhotosCache[pid] && img.src !== itemPhotosCache[pid]) {
+                    img.src = itemPhotosCache[pid];
+                  }
+                });
+              }
+            }
+          }
+        }, (err) => {
+          console.warn('Firebase photos node sync warning:', err);
         });
       }
 
@@ -4117,6 +4615,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function sanitizeBackupEntry(raw) {
     if (!raw || typeof raw !== 'object') return null;
+    const photos = Array.isArray(raw.photos)
+      ? raw.photos
+          .filter(p => p && typeof p.photoId === 'string' && p.photoId)
+          .map(p => ({
+            photoId: p.photoId,
+            itemName: typeof p.itemName === 'string' ? p.itemName : ''
+          }))
+      : [];
     return {
       id: typeof raw.id === 'string' ? raw.id : ('bkp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
       date: typeof raw.date === 'string' ? raw.date : '',
@@ -4124,6 +4630,7 @@ document.addEventListener('DOMContentLoaded', () => {
       totalCol3: cleanFloat(raw.totalCol3),
       netLoss: cleanFloat(raw.netLoss),
       isManual: Boolean(raw.isManual),
+      photos,
       updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now()
     };
   }
@@ -4323,9 +4830,14 @@ document.addEventListener('DOMContentLoaded', () => {
     return ym;
   }
 
-  function addBackupRecord(tabId, { date, tabName, totalCol3, netLoss, isManual }) {
+  function addBackupRecord(tabId, { date, tabName, totalCol3, netLoss, isManual, photos }) {
     if (!isSafeBackupTabKey(tabId)) return { entry: null, syncPromise: Promise.resolve() };
     const list = groupABackupsMap.get(tabId) || [];
+    const cleanPhotos = Array.isArray(photos)
+      ? photos
+          .filter(p => p && typeof p.photoId === 'string' && p.photoId)
+          .map(p => ({ photoId: p.photoId, itemName: String(p.itemName || '') }))
+      : [];
     const entry = {
       id: 'bkp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       date: String(date || ''),
@@ -4333,6 +4845,7 @@ document.addEventListener('DOMContentLoaded', () => {
       totalCol3: cleanFloat(totalCol3),
       netLoss: cleanFloat(netLoss),
       isManual: Boolean(isManual),
+      photos: cleanPhotos,
       updatedAt: Date.now()
     };
     list.push(entry);
@@ -4341,12 +4854,14 @@ document.addEventListener('DOMContentLoaded', () => {
     return { entry, syncPromise };
   }
 
-  function updateBackupRecord(tabId, entryId, { date, totalCol3, netLoss, isManual }) {
+  function updateBackupRecord(tabId, entryId, { date, totalCol3, netLoss, isManual, photos }) {
     if (!isSafeBackupTabKey(tabId)) return { updated: false, syncPromise: Promise.resolve() };
     const list = groupABackupsMap.get(tabId);
     if (!Array.isArray(list)) return { updated: false, syncPromise: Promise.resolve() };
     const item = list.find(e => e.id === entryId);
     if (!item) return { updated: false, syncPromise: Promise.resolve() };
+
+    const oldPhotos = Array.isArray(item.photos) ? item.photos.slice() : [];
 
     item.date = String(date || '');
     item.totalCol3 = cleanFloat(totalCol3);
@@ -4354,7 +4869,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (typeof isManual === 'boolean') {
       item.isManual = isManual;
     }
+    if (Array.isArray(photos)) {
+      item.photos = photos
+        .filter(p => p && typeof p.photoId === 'string' && p.photoId)
+        .map(p => ({ photoId: p.photoId, itemName: String(p.itemName || '') }));
+    }
     item.updatedAt = Date.now();
+
+    oldPhotos.forEach(p => {
+      if (p && p.photoId) deleteItemPhotoIfUnused(p.photoId);
+    });
+
     const syncPromise = saveGroupABackupsAndSync();
     return { updated: true, syncPromise };
   }
@@ -4363,7 +4888,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!isSafeBackupTabKey(tabId)) return Promise.resolve();
     const list = groupABackupsMap.get(tabId);
     if (!Array.isArray(list)) return Promise.resolve();
+    const targetEntry = list.find(e => e.id === entryId);
+    const targetPhotos = (targetEntry && Array.isArray(targetEntry.photos)) ? targetEntry.photos.slice() : [];
+
     groupABackupsMap.set(tabId, list.filter(e => e.id !== entryId));
+
+    targetPhotos.forEach(p => {
+      if (p && p.photoId) {
+        deleteItemPhotoIfUnused(p.photoId);
+      }
+    });
+
     return saveGroupABackupsAndSync();
   }
 
@@ -4391,13 +4926,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const executeBackupAction = (mode, targetEntryId = null) => {
       setButtonLoading(subTabSaveBackupBtn, true, 'Saving...');
 
+      const tabPhotos = (state.tabsData[currentView] || [])
+        .filter(r => r && r.photoId && itemPhotosCache[r.photoId])
+        .map(r => ({
+          photoId: r.photoId,
+          itemName: (r.col1 || '').trim()
+        }));
+
       let syncPromise = Promise.resolve();
       if (mode === 'update' && targetEntryId) {
         const res = updateBackupRecord(currentView, targetEntryId, {
           date: dateVal,
           totalCol3: col3Total,
           netLoss: netLossVal,
-          isManual: false
+          isManual: false,
+          photos: tabPhotos
         });
         syncPromise = res.syncPromise;
         showToast(`Existing backup updated for "${tabName}" (${dateVal}).`);
@@ -4407,7 +4950,8 @@ document.addEventListener('DOMContentLoaded', () => {
           tabName,
           totalCol3: col3Total,
           netLoss: netLossVal,
-          isManual: false
+          isManual: false,
+          photos: tabPhotos
         });
         syncPromise = res.syncPromise;
         showToast(
@@ -4459,7 +5003,7 @@ document.addEventListener('DOMContentLoaded', () => {
         backupSubTabsBar.innerHTML = '<span style="color: var(--text-muted); font-size: 0.85rem;">No Group A tabs found.</span>';
       }
       if (backupLogTableBody) {
-        backupLogTableBody.innerHTML = '<tr><td colspan="6" class="backup-empty-state">Create a Group A tab to start recording monthly backups.</td></tr>';
+        backupLogTableBody.innerHTML = '<tr><td colspan="7" class="backup-empty-state">Create a Group A tab to start recording monthly backups.</td></tr>';
       }
       return;
     }
@@ -4588,7 +5132,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (filtered.length === 0) {
         const emptyTr = document.createElement('tr');
         const emptyTd = document.createElement('td');
-        emptyTd.colSpan = 6;
+        emptyTd.colSpan = 7;
         emptyTd.className = 'backup-empty-state';
 
         const tabStrong1 = document.createElement('strong');
@@ -4624,6 +5168,42 @@ document.addEventListener('DOMContentLoaded', () => {
           dateTd.className = 'backup-date-cell';
           dateTd.textContent = entry.date || '—';
 
+          const photosTd = document.createElement('td');
+          photosTd.className = 'backup-photos-cell';
+          const validPhotos = (Array.isArray(entry.photos) ? entry.photos : []).filter(p => p && p.photoId && itemPhotosCache[p.photoId]);
+          if (validPhotos.length > 0) {
+            const listDiv = document.createElement('div');
+            listDiv.className = 'backup-photos-list';
+            validPhotos.forEach(p => {
+              const thumbDiv = document.createElement('div');
+              thumbDiv.className = 'backup-photo-thumb';
+              thumbDiv.setAttribute('data-photo-id', p.photoId);
+              const img = document.createElement('img');
+              img.src = itemPhotosCache[p.photoId];
+              img.alt = p.itemName || 'Backup item photo';
+              thumbDiv.appendChild(img);
+
+              const caption = p.itemName || entry.date || '';
+              thumbDiv.addEventListener('mouseenter', (e) => {
+                showPhotoHoverPreview(p.photoId, caption, e.clientX, e.clientY);
+              });
+              thumbDiv.addEventListener('mousemove', (e) => {
+                positionPhotoHoverPreview(e.clientX, e.clientY);
+              });
+              thumbDiv.addEventListener('mouseleave', () => {
+                hidePhotoHoverPreview();
+              });
+
+              listDiv.appendChild(thumbDiv);
+            });
+            photosTd.appendChild(listDiv);
+          } else {
+            const dash = document.createElement('span');
+            dash.className = 'backup-no-photo';
+            dash.textContent = '—';
+            photosTd.appendChild(dash);
+          }
+
           const col3Td = document.createElement('td');
           col3Td.className = 'backup-num-cell';
           col3Td.textContent = formatExact(entry.totalCol3);
@@ -4655,6 +5235,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
           tr.appendChild(numTd);
           tr.appendChild(dateTd);
+          tr.appendChild(photosTd);
           tr.appendChild(col3Td);
           tr.appendChild(lossTd);
           tr.appendChild(sourceTd);

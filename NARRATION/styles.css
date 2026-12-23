@@ -2486,3 +2486,286 @@ tr.drag-over-bottom td {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+
+/* =========================================================
+   Group A Item Photo Column, Hover Preview & Crop Modal
+   ========================================================= */
+
+.subtab-ledger-table[data-tab-group="A"] {
+  min-width: 760px;
+}
+
+.col-photo-th {
+  width: 76px;
+  min-width: 74px;
+  text-align: center !important;
+}
+
+.subtab-photo-cell {
+  padding: 4px !important;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.photo-cell-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+}
+
+.photo-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 34px;
+  border-radius: 7px;
+  border: 1px dashed var(--border-color);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.16s ease;
+  padding: 0;
+}
+
+.photo-upload-btn:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  background: rgba(214, 107, 48, 0.08);
+  transform: translateY(-1px);
+}
+
+.photo-upload-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.photo-thumb-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-input);
+  overflow: visible;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.photo-thumb-wrap:hover {
+  border-color: var(--primary-color);
+  transform: scale(1.04);
+}
+
+.photo-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.photo-remove-btn {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-card, #ffffff);
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  padding: 0;
+  z-index: 2;
+}
+
+.photo-thumb-wrap:hover .photo-remove-btn,
+.photo-remove-btn:focus-visible {
+  opacity: 1;
+}
+
+.photo-remove-btn:hover {
+  background: #dc2626;
+  transform: scale(1.1);
+}
+
+/* Floating Hover Preview Card (medium visibility, non-intrusive) */
+.photo-hover-preview.hidden,
+.photo-hover-caption.hidden {
+  display: none !important;
+}
+
+.photo-hover-preview {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 7px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.26);
+  max-width: 292px;
+}
+
+.photo-hover-preview img {
+  display: block;
+  min-width: 150px;
+  max-width: 276px;
+  max-height: 276px;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+  object-fit: contain;
+  background: var(--bg-input);
+}
+
+.photo-hover-caption {
+  margin-top: 6px;
+  padding: 2px 4px 1px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 276px;
+  text-align: center;
+}
+
+/* Photo Crop Modal */
+.photo-crop-modal-card {
+  max-width: 560px;
+  width: 95vw;
+}
+
+.modal-icon.crop-icon {
+  background: rgba(214, 107, 48, 0.12);
+  color: var(--primary-color);
+}
+
+.photo-crop-stage {
+  width: 100%;
+  height: 330px;
+  max-height: 52vh;
+  background: #0f172a;
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.photo-crop-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.photo-crop-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.6rem;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.crop-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.btn-xs {
+  padding: 0.28rem 0.52rem;
+  font-size: 0.75rem;
+  min-height: 28px;
+  border-radius: 6px;
+}
+
+.btn-xs svg {
+  width: 14px;
+  height: 14px;
+}
+
+.crop-ratio-btn.active {
+  background: var(--primary-color);
+  color: #ffffff;
+  border-color: var(--primary-color);
+}
+
+@media (hover: none) {
+  .photo-remove-btn {
+    opacity: 1;
+  }
+}
+
+/* Group A Backups Photos & Compact Date Column */
+.col-backup-date-th {
+  width: 118px;
+  min-width: 105px;
+}
+
+.col-backup-photos-th {
+  width: 145px;
+  min-width: 115px;
+  text-align: center !important;
+}
+
+.backup-photos-cell {
+  padding: 4px 6px !important;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.backup-photos-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.backup-photo-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--bg-input);
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.backup-photo-thumb:hover {
+  transform: scale(1.08);
+  border-color: var(--primary-color);
+}
+
+.backup-photo-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.backup-no-photo {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}

@@ -17,6 +17,10 @@
   <!-- html2canvas for Image Export -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 
+  <!-- Cropper.js for Item Photo Cropping -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.js"></script>
+
   <!-- Firebase SDKs (Realtime DB & Auth) -->
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
@@ -323,7 +327,8 @@
               <thead>
                 <tr>
                   <th class="col-num-th">No.</th>
-                  <th style="width: 170px;">Date</th>
+                  <th class="col-backup-date-th">Date</th>
+                  <th class="col-backup-photos-th">Photos</th>
                   <th class="col-val-th">Column 3 Total</th>
                   <th class="col-val-th">Net Loss</th>
                   <th style="width: 110px; text-align: center;">Source</th>
@@ -335,7 +340,7 @@
               </tbody>
               <tfoot id="backupLogTableFoot">
                 <tr class="summary-tr" style="background-color: rgba(214, 107, 48, 0.06);">
-                  <td colspan="2" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">MONTHLY GRAND TOTAL</td>
+                  <td colspan="3" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">MONTHLY GRAND TOTAL</td>
                   <td class="summary-value-cell" id="backupFootCol3Total" style="text-align: right; font-weight: 800; color: var(--primary-color);">0</td>
                   <td class="summary-value-cell" id="backupFootNetLossTotal" style="text-align: right; font-weight: 900; color: #c2410c;">0</td>
                   <td class="summary-value-cell"></td>
@@ -438,6 +443,62 @@
             <button type="submit" id="saveManualBackupBtn" class="btn btn-primary">Save Entry</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Hidden File Input for Group A Item Photo Upload -->
+    <input type="file" id="itemPhotoFileInput" accept="image/*" class="hidden" data-html2canvas-ignore="true">
+
+    <!-- Floating Hover Preview for Group A Item Photos -->
+    <div id="photoHoverPreview" class="photo-hover-preview hidden" data-html2canvas-ignore="true" aria-hidden="true">
+      <img id="photoHoverPreviewImg" src="" alt="Item photo preview">
+      <div id="photoHoverPreviewCaption" class="photo-hover-caption hidden"></div>
+    </div>
+
+    <!-- Photo Crop & Upload Modal -->
+    <div id="photoCropModal" class="modal-overlay hidden" data-html2canvas-ignore="true">
+      <div class="modal-card photo-crop-modal-card">
+        <div class="modal-header">
+          <div class="modal-icon crop-icon">
+            <i data-lucide="crop"></i>
+          </div>
+          <h3>Crop &amp; Upload Item Photo</h3>
+        </div>
+        <div class="photo-crop-stage">
+          <img id="photoCropImage" src="" alt="Crop preview">
+        </div>
+        <div class="photo-crop-toolbar">
+          <div class="crop-tool-group" role="group" aria-label="Aspect Ratio">
+            <button type="button" class="btn btn-outline btn-xs crop-ratio-btn active" data-ratio="free">Free</button>
+            <button type="button" class="btn btn-outline btn-xs crop-ratio-btn" data-ratio="1">1:1</button>
+            <button type="button" class="btn btn-outline btn-xs crop-ratio-btn" data-ratio="1.3333">4:3</button>
+            <button type="button" class="btn btn-outline btn-xs crop-ratio-btn" data-ratio="1.7777">16:9</button>
+          </div>
+          <div class="crop-tool-group" role="group" aria-label="Transform">
+            <button type="button" class="btn btn-outline btn-xs" id="cropRotateLeftBtn" title="Rotate Left 90°">
+              <i data-lucide="rotate-ccw"></i>
+            </button>
+            <button type="button" class="btn btn-outline btn-xs" id="cropRotateRightBtn" title="Rotate Right 90°">
+              <i data-lucide="rotate-cw"></i>
+            </button>
+            <button type="button" class="btn btn-outline btn-xs" id="cropZoomInBtn" title="Zoom In">
+              <i data-lucide="zoom-in"></i>
+            </button>
+            <button type="button" class="btn btn-outline btn-xs" id="cropZoomOutBtn" title="Zoom Out">
+              <i data-lucide="zoom-out"></i>
+            </button>
+            <button type="button" class="btn btn-outline btn-xs" id="cropResetBtn" title="Reset Crop">
+              <i data-lucide="refresh-cw"></i>
+            </button>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="cancelPhotoCropBtn" class="btn btn-outline">Cancel</button>
+          <button type="button" id="savePhotoCropBtn" class="btn btn-primary">
+            <i data-lucide="check"></i>
+            <span>Crop &amp; Save</span>
+          </button>
+        </div>
       </div>
     </div>
 
