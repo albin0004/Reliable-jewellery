@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+    <!-- Firebase Config & Auth Shield -->
+    <script src="../firebase-config.js"></script>
+    <script src="../auth-shield.js"></script>
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reliable Jewellery - Invoice</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Roboto:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+</head>
+<body>
+    <div class="app-background"></div>
+
+    <!-- Theme Switcher (hidden from print/download) -->
+    <div class="theme-switcher no-print">
+        <a href="../index.html" class="back-suite-link" title="Back to Reliable Jewellery Suite">
+            <span>← Back</span>
+        </a>
+        <span class="theme-label">Theme</span>
+        <div class="theme-options">
+            <button class="theme-btn active" data-theme="gold"     title="Gold Elegance"></button>
+            <button class="theme-btn"        data-theme="midnight" title="Midnight Executive"></button>
+            <button class="theme-btn"        data-theme="forest"   title="Emerald Forest"></button>
+            <button class="theme-btn"        data-theme="royal"    title="Royal Amethyst"></button>
+            <button class="theme-btn"        data-theme="ocean"    title="Ocean Sapphire"></button>
+        </div>
+    </div>
+
+    <div class="invoice-wrapper" id="invoice">
+        <header class="invoice-header">
+            <div class="brand">
+                <h1>RELIABLE JEWELLERY</h1>
+                <div class="brand-details">
+                    <p>Sharjah, United Arab Emirates</p>
+                </div>
+            </div>
+            <div class="date-time">
+                <div class="time-card">
+                    <div class="date" id="current-date">--</div>
+                    <div class="time" id="current-time">--:--:--</div>
+                </div>
+            </div>
+        </header>
+
+        <section class="invoice-meta">
+            <div class="meta-section client-info">
+                <div class="input-group">
+                    <label for="customer-name">Customer Name</label>
+                    <input type="text" id="customer-name" placeholder="" autocomplete="off">
+                </div>
+                <div class="input-group">
+                    <label for="ref-number">Reference Number</label>
+                    <input type="text" id="ref-number" placeholder="" autocomplete="off">
+                </div>
+            </div>
+            
+            <div class="meta-section rates-info">
+                <div class="rates-grid">
+                    <div class="input-group dollar-rate-group">
+                        <div class="input-group-header">
+                            <label for="dollar-rate">Dollar Rate ($)</label>
+                            <label class="toggle-switch no-print" title="Hide or show dollar rate in downloaded image">
+                                <input type="checkbox" id="hide-dollar-toggle">
+                                <span class="toggle-slider"></span>
+                                <span class="toggle-label-text" id="toggle-label-text">Hide in Download</span>
+                            </label>
+                        </div>
+                        <div class="input-with-icon" id="dollar-rate-wrapper">
+                            <span class="icon">$</span>
+                            <input type="number" id="dollar-rate" placeholder="" step="0.01">
+                        </div>
+                    </div>
+                    <div class="input-group no-print">
+                        <label for="dirham-rate">Dirham Rate</label>
+                        <div class="input-with-icon">
+                            <span class="icon">AED</span>
+                            <input type="number" id="dirham-rate" value="3.675" step="0.001">
+                        </div>
+                    </div>
+                    <div class="input-group no-print">
+                        <label for="global-making">Making (%)</label>
+                        <div class="input-with-icon">
+                            <span class="icon">%</span>
+                            <input type="number" id="global-making" placeholder="" value="" step="0.1">
+                        </div>
+                    </div>
+                    <div class="input-group no-print">
+                        <label for="global-vat">VAT (%)</label>
+                        <div class="input-with-icon">
+                            <span class="icon">%</span>
+                            <input type="number" id="global-vat" placeholder="" value="5" step="0.1">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="invoice-body">
+            <div class="table-responsive">
+                <table id="items-table">
+                    <thead>
+                        <tr>
+                            <th class="col-no">No.</th>
+                            <th class="col-desc">Item</th>
+                            <th class="col-col3 special-heading">
+                                <div class="heading-input-wrapper static-prefix-field" title="Value Multiplier">
+                                    <span class="prefix-text">0.</span>
+                                    <input type="text" id="col3-heading-decimals" class="field-input" value="995" inputmode="numeric" maxlength="5">
+                                    <input type="hidden" id="col3-heading" value="0.995">
+                                </div>
+                            </th>
+                            <th class="col-purity">Purity</th>
+                            <th class="col-gram">Gram</th>
+                            <th class="col-subtotal">Sub-Total</th>
+                            <th class="col-making">Making (AED)</th>
+                            <th class="col-making-mode no-print" title="Switch per item between Normal (making deducted from total) and Add (making & VAT added to total)">Add Making</th>
+                            <th class="col-vat">VAT</th>
+                            <th class="col-total">Total</th>
+                            <th class="col-action no-print"></th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body">
+                        <!-- Rows will be dynamically injected here -->
+                    </tbody>
+                    <tfoot id="table-foot">
+                        <tr class="summary-totals-row no-print">
+                            <td colspan="2" class="totals-label"></td>
+                            <td class="col-col3 totals-value" id="total-col3">0.00</td>
+                            <td class="col-purity"></td>
+                            <td class="col-gram totals-value" id="total-grams">0</td>
+                            <td class="col-subtotal totals-value" id="total-subtotal-col">0</td>
+                            <td class="col-making totals-value" id="total-making-col">0</td>
+                            <td class="col-making-mode no-print"></td>
+                            <td class="col-vat totals-value" id="total-vat-col">0</td>
+                            <td class="col-total totals-value" id="total-total-col">0</td>
+                            <td class="col-action no-print"></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            
+            <div class="add-row-container no-print">
+                <button id="add-row-btn" class="btn-secondary">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                    New Row
+                </button>
+            </div>
+        </section>
+
+        <section class="invoice-footer">
+            <div class="footer-left">
+                <div class="image-upload-wrapper no-print">
+                    <input type="file" id="image-upload" accept="image/*" hidden>
+                    <button class="btn-outline" id="upload-trigger">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                        Attach Reference Image
+                    </button>
+                    <button class="btn-text text-danger" id="remove-image" style="display: none;">Remove Image</button>
+                </div>
+                <!-- Image container displays only when populated -->
+                <div class="attached-image-container" id="attached-image-container" style="display: none;">
+                    <img id="attached-image" src="" alt="Reference Image">
+                </div>
+                
+
+            </div>
+            
+            <div class="footer-right">
+                <div class="summary-box">
+                    <div class="summary-row">
+                        <span class="summary-label">Discount</span>
+                        <div class="summary-input">
+                            <span class="currency-prefix">AED</span>
+                            <input type="number" id="discount-val" value="" step="0.01" placeholder="">
+                        </div>
+                    </div>
+                    <div class="summary-row">
+                        <span class="summary-label">Sub-Total</span>
+                        <span class="summary-value">AED <span id="final-subtotal">0.00</span></span>
+                    </div>
+                    <div class="summary-row">
+                        <span class="summary-label">VAT</span>
+                        <span class="summary-value">AED <span id="final-vat">0.00</span></span>
+                    </div>
+                    <div class="summary-row grand-total-row">
+                        <span class="summary-label">Grand Total</span>
+                        <span class="summary-value highlight">AED&nbsp;&nbsp;<span id="grand-total">0.00</span></span>
+                    </div>
+                    <div class="grand-total-words" id="grand-total-words-row">
+                        <span id="grand-total-words">Zero Dirhams Only</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+
+    </div>
+
+    <div class="actions-bottom no-print" style="display: flex; justify-content: center; margin-top: 2rem; margin-bottom: 2rem; gap: 1.5rem;">
+        <button id="download-btn" class="btn-primary" style="padding: 15px 32px; font-size: 1.15rem; border-radius: 8px; font-weight: 600; letter-spacing: 0.5px; box-shadow: 0 8px 20px rgba(30, 41, 59, 0.2);">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 10px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            Download Invoice (A4 JPEG)
+        </button>
+        <button id="whatsapp-btn" class="btn-whatsapp" style="padding: 15px 32px; font-size: 1.15rem; border-radius: 8px; font-weight: 600; letter-spacing: 0.5px;">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" style="margin-right: 10px;"><path d="M12.012 2c-5.506 0-9.989 4.478-9.99 9.984a9.96 9.96 0 0 0 1.333 4.982L2 22l5.202-1.362a9.929 9.929 0 0 0 4.808 1.242h.005c5.505 0 9.99-4.478 9.99-9.985 0-2.667-1.037-5.176-2.924-7.062C17.195 3.037 14.685 2 12.012 2zm5.772 14.194c-.316.892-1.848 1.637-2.548 1.737-.6.086-1.39.123-2.222-.143a13.35 13.35 0 0 1-5.158-3.235 11.233 11.233 0 0 1-2.9-4.148c-.463-.797-.833-1.636-.888-2.6-.056-1.04.442-1.583.844-2.007.288-.306.635-.395.845-.395.21 0 .42.003.6.012.19.01.442-.072.693.535.26.627.88 2.145.955 2.298.077.153.125.332.025.534-.1.202-.15.332-.301.507-.15.175-.315.39-.45.522-.15.148-.307.309-.133.61.173.301.771 1.272 1.655 2.058.948.841 1.742 1.103 2.062 1.258.32.155.508.13.696-.086.19-.215.808-.94 1.025-1.26.216-.32.433-.267.733-.156.3.111 1.905.897 2.23 1.059.325.162.54.242.62.378.079.136.079.789-.237 1.681z"/></svg>
+            Share on WhatsApp
+        </button>
+    </div>
+
+    <!-- Generate Image tool will be used later? Actually we don't immediately need it unless I want a background. -->
+    <script src="script.js"></script>
+</body>
+</html>

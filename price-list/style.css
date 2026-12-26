@@ -120,16 +120,22 @@ img{display:block;max-width:100%}
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--text-2);
+  padding: 6px 13px;
+  border-radius: 7px;
+  background: #dc2626;
+  border: 1px solid #b91c1c;
+  color: #ffffff;
   font-size: 0.85rem;
   font-weight: 600;
-  transition: color var(--t-fast);
+  transition: background-color var(--t-fast), border-color var(--t-fast);
   cursor: pointer;
   text-decoration: none;
   flex-shrink: 0;
 }
 .back-btn:hover {
-  color: var(--text);
+  background: #b91c1c;
+  border-color: #991b1b;
+  color: #ffffff;
 }
 .back-btn svg {
   flex-shrink: 0;

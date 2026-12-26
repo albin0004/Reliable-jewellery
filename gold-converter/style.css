@@ -123,17 +123,24 @@ input[type=number] {
     top: 50%;
     left: 0;
     transform: translateY(-50%);
-    color: var(--accent-teal);
+    background: #dc2626;
+    border: 1px solid #b91c1c;
+    border-radius: 8px;
+    padding: 7px 14px;
+    color: #ffffff;
     text-decoration: none;
     font-weight: 600;
-    display: flex;
+    font-size: 0.9rem;
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
-    transition: color 0.2s;
+    gap: 6px;
+    transition: background-color 0.2s, border-color 0.2s;
 }
 
 .back-home-btn:hover {
-    color: var(--gold-primary);
+    background: #b91c1c;
+    border-color: #991b1b;
+    color: #ffffff;
 }
 
 /* Layout */

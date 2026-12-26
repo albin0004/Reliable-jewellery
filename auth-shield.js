@@ -1,90 +1,78 @@
 /**
  * Reliable Jewellery — Auth Shield Middleware
- * Instantly cloaks pages and verifies Firebase approval status.
+ * Enforces Firebase sign-in and approved_users email whitelist across all protected pages,
+ * blocking direct URL access and Back/Forward history (bfcache) restoration after sign-out,
+ * while preserving staff shared links (Overtime #/record & #/employee, Gold Loss ?share=).
  */
 
-// Helper to determine the relative path to the root directory
+const AUTH_CACHE_APPROVED_KEY = 'rj_user_approved';
+const AUTH_CACHE_EMAIL_KEY = 'rj_user_approved_email';
+const AUTH_CACHE_TS_KEY = 'rj_user_approved_at';
+const AUTH_REVALIDATE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+const PROTECTED_FOLDERS = [
+    'quotation',
+    'price-list',
+    'catalog',
+    'gold-converter',
+    'tools',
+    'diamond',
+    'narration',
+    'price-tracker',
+    'gold loss',
+    'manufacturing-stock',
+    'order-update',
+    'overtime',
+    'invoice',
+    'loss'
+];
+
+function getDecodedLowerPath() {
+    try {
+        return decodeURIComponent(window.location.pathname).toLowerCase();
+    } catch (e) {
+        return window.location.pathname.toLowerCase();
+    }
+}
+
 function getRootPath() {
-    const loc = window.location.pathname;
-    const folders = ['quotation', 'price-list', 'catalog', 'gold-converter', 'tools', 'diamond', 'NARRATION', 'narration', 'price-tracker', 'gold loss', 'gold%20loss'];
-    const pathParts = loc.split('/');
-    const isSubfolder = pathParts.some(part => folders.includes(part));
+    const pathParts = getDecodedLowerPath().split('/').filter(Boolean);
+    const isSubfolder = pathParts.some(part => PROTECTED_FOLDERS.includes(part));
     return isSubfolder ? '../' : './';
 }
 
-// 1. Cloak the body immediately to prevent screen flashing (skip if cached as approved)
-(function() {
-    const path = window.location.pathname;
-    if (path.includes('login.html') || path.includes('access-denied.html') || window.location.protocol === 'file:') {
-        return; // Skip login, access denied, and local file:// pages
+function isAuthBypassedRoute() {
+    const path = getDecodedLowerPath();
+    if (path.endsWith('/login.html') || path.endsWith('/access-denied.html') || path === 'login.html' || path === 'access-denied.html') {
+        return true;
     }
-    
-    // Check if user was previously approved and cached locally
-    if (localStorage.getItem('rj_user_approved') === 'true') {
-        return; // Skip cloaking for cached approved users so categories load instantly
+    if (window.location.protocol === 'file:') {
+        return true;
     }
+    // Preserve Gold Loss read-only shared links for staff/viewers (require non-trivial share token)
+    if (path.includes('/gold loss')) {
+        const shareVal = (new URLSearchParams(window.location.search).get('share') || '').trim();
+        if (shareVal.length > 10) {
+            return true;
+        }
+    }
+    // Preserve Overtime staff attendance punch links (exact #/record or #/employee routes only)
+    if (path.includes('/overtime')) {
+        const cleanHash = window.location.hash.toLowerCase().split('?')[0].replace(/\/+$/, '');
+        if (cleanHash === '#/record' || cleanHash === '#/employee') {
+            return true;
+        }
+    }
+    return false;
+}
 
+function addCloak() {
+    if (document.getElementById('auth-cloak')) return;
     const style = document.createElement('style');
     style.id = 'auth-cloak';
-    style.innerHTML = 'body { display: none !important; }';
-    document.head.appendChild(style);
-})();
-
-// 2. Perform Authentication and Approval Whitelisting Checks
-window.addEventListener('DOMContentLoaded', () => {
-    const path = window.location.pathname;
-    if (path.includes('login.html') || path.includes('access-denied.html')) {
-        return; // Skip auth verification on login/access-denied pages
-    }
-
-    // Bypass auth check when running locally via file:// protocol
-    if (window.location.protocol === 'file:') {
-        console.warn("Auth Shield: Running under file:// protocol. Bypassing auth for local file access.");
-        removeCloak();
-        return;
-    }
-
-    firebase.auth().onAuthStateChanged(async (user) => {
-        if (!user) {
-            console.log("Auth Shield: User not logged in, redirecting...");
-            localStorage.removeItem('rj_user_approved');
-            redirectToLogin();
-            return;
-        }
-
-        // Uncloak immediately when authenticated session is confirmed
-        removeCloak();
-
-        try {
-            const email = user.email.toLowerCase();
-            const db = firebase.firestore();
-            
-            // Check whitelist document in Firestore
-            const doc = await db.collection('approved_users').doc(email).get();
-
-            if (doc.exists) {
-                console.log(`Auth Shield: User ${email} approved.`);
-                localStorage.setItem('rj_user_approved', 'true');
-            } else {
-                console.warn(`Auth Shield: User ${email} is not approved.`);
-                localStorage.removeItem('rj_user_approved');
-                redirectToAccessDenied(user.email);
-            }
-        } catch (error) {
-            console.error("Auth Shield verification error:", error);
-            
-            // Offline fallback
-            if (!navigator.onLine) {
-                console.warn("Auth Shield: Offline mode. Permitting access for cached session.");
-                removeCloak();
-            } else {
-                if (localStorage.getItem('rj_user_approved') !== 'true') {
-                    redirectToAccessDenied(user.email);
-                }
-            }
-        }
-    });
-});
+    style.textContent = 'body { display: none !important; }';
+    (document.head || document.documentElement).appendChild(style);
+}
 
 function removeCloak() {
     const cloak = document.getElementById('auth-cloak');
@@ -93,13 +81,267 @@ function removeCloak() {
     }
 }
 
+function clearApprovedCache() {
+    try {
+        localStorage.removeItem(AUTH_CACHE_APPROVED_KEY);
+        localStorage.removeItem(AUTH_CACHE_EMAIL_KEY);
+        localStorage.removeItem(AUTH_CACHE_TS_KEY);
+    } catch (e) {}
+}
+
+function setApprovedCache(email) {
+    try {
+        localStorage.setItem(AUTH_CACHE_APPROVED_KEY, 'true');
+        localStorage.setItem(AUTH_CACHE_EMAIL_KEY, email);
+        localStorage.setItem(AUTH_CACHE_TS_KEY, String(Date.now()));
+    } catch (e) {}
+}
+
+function hasFreshApprovalCache(email) {
+    try {
+        if (localStorage.getItem(AUTH_CACHE_APPROVED_KEY) !== 'true') return false;
+        const cachedEmail = localStorage.getItem(AUTH_CACHE_EMAIL_KEY);
+        if (!cachedEmail || cachedEmail !== email) return false;
+        const ts = parseInt(localStorage.getItem(AUTH_CACHE_TS_KEY) || '0', 10);
+        return Boolean(ts && (Date.now() - ts) < AUTH_REVALIDATE_TTL_MS);
+    } catch (e) {
+        return false;
+    }
+}
+
 function redirectToLogin() {
+    addCloak();
     const currentUrl = window.location.href;
     const root = getRootPath();
-    window.location.href = root + 'login.html?redirect=' + encodeURIComponent(currentUrl);
+    window.location.replace(root + 'login.html?redirect=' + encodeURIComponent(currentUrl));
 }
 
 function redirectToAccessDenied(email) {
+    addCloak();
     const root = getRootPath();
-    window.location.href = root + 'access-denied.html?email=' + encodeURIComponent(email);
+    window.location.replace(root + 'access-denied.html?email=' + encodeURIComponent(email || ''));
 }
+
+// 1. Immediately cloak protected pages until Firebase Auth confirms an active, approved session
+(function () {
+    if (isAuthBypassedRoute()) {
+        return;
+    }
+    addCloak();
+})();
+
+// 2. Enforce authentication, whitelist verification, and history/bfcache protection
+(function () {
+    const path = getDecodedLowerPath();
+    if (path.endsWith('/login.html') || path.endsWith('/access-denied.html') || path === 'login.html' || path === 'access-denied.html') {
+        return;
+    }
+
+    if (window.location.protocol === 'file:') {
+        console.warn('Auth Shield: Running under file:// protocol. Bypassing auth for local file access.');
+        removeCloak();
+        return;
+    }
+
+    if (typeof firebase === 'undefined' || !firebase.auth) {
+        return;
+    }
+
+    let authVerifiedForUid = null;
+    let hasResolvedInitialAuth = false;
+    let isRedirecting = false;
+
+    async function verifyUserSession(user, forceServerCheck = false) {
+        if (isAuthBypassedRoute()) {
+            removeCloak();
+            return;
+        }
+
+        if (!user) {
+            authVerifiedForUid = null;
+            clearApprovedCache();
+            if (!isRedirecting) {
+                isRedirecting = true;
+                redirectToLogin();
+            }
+            return;
+        }
+
+        const email = (user.email || '').toLowerCase();
+        if (!email) {
+            authVerifiedForUid = null;
+            clearApprovedCache();
+            if (!isRedirecting) {
+                isRedirecting = true;
+                redirectToAccessDenied('');
+            }
+            return;
+        }
+
+        if (!forceServerCheck && authVerifiedForUid === user.uid && hasFreshApprovalCache(email)) {
+            removeCloak();
+            return;
+        }
+
+        const db = firebase.firestore();
+        const docRef = db.collection('approved_users').doc(email);
+
+        // Fast path: fresh cache for this exact email — uncloak immediately and revalidate in background
+        if (!forceServerCheck && hasFreshApprovalCache(email)) {
+            authVerifiedForUid = user.uid;
+            removeCloak();
+            docRef.get({ source: 'server' }).then((serverDoc) => {
+                if (serverDoc.exists) {
+                    setApprovedCache(email);
+                } else {
+                    authVerifiedForUid = null;
+                    clearApprovedCache();
+                    if (!isRedirecting) {
+                        isRedirecting = true;
+                        redirectToAccessDenied(user.email);
+                    }
+                }
+            }).catch(() => {});
+            return;
+        }
+
+        try {
+            if (!forceServerCheck) {
+                let cachedDoc = null;
+                try {
+                    cachedDoc = await docRef.get({ source: 'cache' });
+                } catch (cacheErr) {
+                    cachedDoc = null;
+                }
+
+                if (cachedDoc && cachedDoc.exists) {
+                    authVerifiedForUid = user.uid;
+                    setApprovedCache(email);
+                    removeCloak();
+                    docRef.get({ source: 'server' }).then((serverDoc) => {
+                        if (serverDoc.exists) {
+                            setApprovedCache(email);
+                        } else {
+                            authVerifiedForUid = null;
+                            clearApprovedCache();
+                            if (!isRedirecting) {
+                                isRedirecting = true;
+                                redirectToAccessDenied(user.email);
+                            }
+                        }
+                    }).catch(() => {});
+                    return;
+                }
+            }
+
+            const serverDoc = await docRef.get({ source: forceServerCheck ? 'server' : 'default' });
+            if (serverDoc.exists) {
+                authVerifiedForUid = user.uid;
+                setApprovedCache(email);
+                removeCloak();
+            } else {
+                authVerifiedForUid = null;
+                clearApprovedCache();
+                if (!isRedirecting) {
+                    isRedirecting = true;
+                    redirectToAccessDenied(user.email);
+                }
+            }
+        } catch (error) {
+            console.error('Auth Shield verification error:', error);
+            if (!navigator.onLine && hasFreshApprovalCache(email)) {
+                authVerifiedForUid = user.uid;
+                removeCloak();
+            } else if (!isRedirecting) {
+                isRedirecting = true;
+                redirectToAccessDenied(user.email);
+            }
+        }
+    }
+
+    firebase.auth().onAuthStateChanged((user) => {
+        hasResolvedInitialAuth = true;
+        void verifyUserSession(user, false);
+    });
+
+    // Cloak page before storing in bfcache so Back/Forward never flashes protected UI
+    window.addEventListener('pagehide', () => {
+        if (!isAuthBypassedRoute()) {
+            addCloak();
+        }
+    });
+
+    // Block Back/Forward cache (bfcache) restoration after sign-out
+    window.addEventListener('pageshow', (event) => {
+        if (isAuthBypassedRoute()) {
+            removeCloak();
+            return;
+        }
+        const currentUser = firebase.auth().currentUser;
+        if (event.persisted) {
+            addCloak();
+            authVerifiedForUid = null;
+            if (!currentUser || localStorage.getItem(AUTH_CACHE_APPROVED_KEY) !== 'true') {
+                clearApprovedCache();
+                if (!isRedirecting) {
+                    isRedirecting = true;
+                    redirectToLogin();
+                }
+            } else {
+                void verifyUserSession(currentUser, true);
+            }
+            return;
+        }
+
+        if (hasResolvedInitialAuth && (!currentUser || localStorage.getItem(AUTH_CACHE_APPROVED_KEY) !== 'true')) {
+            addCloak();
+            authVerifiedForUid = null;
+            clearApprovedCache();
+            if (!isRedirecting) {
+                isRedirecting = true;
+                redirectToLogin();
+            }
+        }
+    });
+
+    function enforceOnRouteOrFocusChange() {
+        if (isAuthBypassedRoute()) {
+            removeCloak();
+            return;
+        }
+        if (!hasResolvedInitialAuth) return;
+        const currentUser = firebase.auth().currentUser;
+        if (!currentUser || localStorage.getItem(AUTH_CACHE_APPROVED_KEY) !== 'true') {
+            addCloak();
+            authVerifiedForUid = null;
+            clearApprovedCache();
+            if (!isRedirecting) {
+                isRedirecting = true;
+                redirectToLogin();
+            }
+        }
+    }
+
+    // Re-enforce auth if hash or history state changes away from staff punch route
+    window.addEventListener('hashchange', enforceOnRouteOrFocusChange);
+    window.addEventListener('popstate', enforceOnRouteOrFocusChange);
+
+    // Sign out across tabs immediately locks every open tab
+    window.addEventListener('storage', (event) => {
+        if (isAuthBypassedRoute()) return;
+        if ((event.key === AUTH_CACHE_APPROVED_KEY && event.newValue !== 'true') || event.key === null) {
+            addCloak();
+            authVerifiedForUid = null;
+            if (!isRedirecting) {
+                isRedirecting = true;
+                redirectToLogin();
+            }
+        }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            enforceOnRouteOrFocusChange();
+        }
+    });
+})();

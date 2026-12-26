@@ -2769,3 +2769,16 @@ tr.drag-over-bottom td {
   color: var(--text-muted);
   font-size: 0.85rem;
 }
+
+.back-suite-red {
+  background-color: #dc2626;
+  border: 1px solid #b91c1c;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.back-suite-red:hover {
+  background-color: #b91c1c;
+  border-color: #991b1b;
+  color: #ffffff;
+}

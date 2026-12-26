@@ -479,8 +479,12 @@
               list.sort((a,b) => (a.createdAt || 0) - (b.createdAt || 0));
               items = list;
             }
-            saveLocalCache();
-            renderTable();
+            const nextHash = items.length ? JSON.stringify({ list: items, columnCount }) : 'empty';
+            if (nextHash !== lastFetchedHash) {
+              lastFetchedHash = nextHash;
+              saveLocalCache();
+              renderTable();
+            }
             updateConnectionStatus(true);
           } else if (eventPath.startsWith('/')) {
             const parts = eventPath.split('/').filter(Boolean);
@@ -1607,9 +1611,21 @@
     };
   }
 
-  // Initialize
+  // Initialize — hydrate immediately from localStorage cache for 0ms render
+  try {
+    const cachedRaw = localStorage.getItem(CACHE_KEY);
+    if (cachedRaw) {
+      const parsedCache = JSON.parse(cachedRaw);
+      if (Array.isArray(parsedCache) && parsedCache.length > 0) {
+        items = parsedCache;
+        lastFetchedHash = JSON.stringify({ list: items, columnCount });
+        renderTable();
+      }
+    }
+  } catch (e) {}
+
   setZoom(zoomLevel);
-  fetchDatabaseItems(true);
+  fetchDatabaseItems(items.length === 0);
   setupRealtimeListener();
   setupPullToRefresh();
 

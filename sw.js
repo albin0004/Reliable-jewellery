@@ -1,9 +1,14 @@
-const CACHE_NAME = 'reliable-jewellery-v16';
+const CACHE_NAME = 'reliable-jewellery-v32';
 const ASSETS = [
     './',
     './index.html',
+    './style.css',
     './landing.css',
+    './tools.js',
+    './Inter.woff2',
+    './mark.svg',
     './manifest.json',
+    './version.json',
     './icon-192.jpg',
     './icon-512.jpg',
     './firebase-config.js',
@@ -26,7 +31,19 @@ const ASSETS = [
     './price-tracker/app.js',
     './NARRATION/index.html',
     './NARRATION/styles.css',
-    './NARRATION/app.js'
+    './NARRATION/app.js',
+    './manufacturing-stock/index.html',
+    './manufacturing-stock/styles.css',
+    './manufacturing-stock/app.js',
+    './manufacturing-stock/firebase-config.js',
+    './order-update/index.html',
+    './order-update/styles.css',
+    './order-update/app.js',
+    './order-update/firebase-config.js',
+    './overtime/index.html',
+    './invoice/index.html',
+    './invoice/style.css',
+    './invoice/script.js'
 ];
 
 self.addEventListener('install', (event) => {

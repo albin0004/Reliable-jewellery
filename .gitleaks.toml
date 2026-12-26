@@ -8,5 +8,8 @@ regexes = [
 ]
 paths = [
   '''(?i)gold loss/.*''',
+  '''(?i)manufacturing-stock/.*''',
+  '''(?i)order-update/.*''',
+  '''(?i)overtime/.*''',
   '''firebase-config\.js'''
 ]

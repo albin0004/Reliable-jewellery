@@ -90,14 +90,14 @@ html, body {
   align-items: center;
   gap: 6px;
   text-decoration: none;
-  padding: 6px 12px;
-  background: #F1F5F9;
-  border: 1px solid #CBD5E1;
-  border-radius: 4px;
+  padding: 6px 13px;
+  background: #dc2626;
+  border: 1px solid #b91c1c;
+  border-radius: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: #0F172A;
-  transition: all 0.15s ease;
+  color: #ffffff;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
   user-select: none;
   -webkit-user-select: none;
   -moz-user-select: none;
@@ -105,9 +105,9 @@ html, body {
 }
 
 .back-suite-btn:hover {
-  background: #E2E8F0;
-  border-color: #94A3B8;
-  color: #000000;
+  background: #b91c1c;
+  border-color: #991b1b;
+  color: #ffffff;
 }
 
 .brand-title {

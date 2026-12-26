@@ -23,13 +23,13 @@
             background: var(--bg-card);
             backdrop-filter: blur(16px);
             -webkit-backdrop-filter: blur(16px);
-            border: var(--border-glass);
+            border: 1px solid var(--gold-border, rgba(212, 175, 55, 0.25));
             border-radius: 20px;
             padding: 40px;
             max-width: 420px;
             width: 100%;
             text-align: center;
-            box-shadow: var(--shadow-card);
+            box-shadow: var(--shadow, 0 8px 32px rgba(0, 0, 0, 0.45));
             transition: transform 0.3s ease, border-color 0.3s ease;
         }
 
@@ -44,7 +44,7 @@
             align-items: center;
             justify-content: center;
             background: rgba(212, 175, 55, 0.1);
-            color: var(--gold-primary);
+            color: var(--gold, #D4AF37);
             width: 70px;
             height: 70px;
             border-radius: 50%;
@@ -55,8 +55,9 @@
             font-family: 'Playfair Display', serif;
             font-size: 2rem;
             margin-bottom: 10px;
-            background: var(--gradient-gold);
+            background: linear-gradient(135deg, #F3E5AB 0%, #D4AF37 50%, #AA8C2C 100%);
             -webkit-background-clip: text;
+            background-clip: text;
             -webkit-text-fill-color: transparent;
             font-weight: 700;
         }
@@ -88,7 +89,7 @@
 
         .btn-google:hover {
             background: rgba(255, 255, 255, 0.1);
-            border-color: var(--gold-primary);
+            border-color: var(--gold, #D4AF37);
             box-shadow: 0 0 15px rgba(212, 175, 55, 0.15);
         }
 
@@ -114,13 +115,26 @@
             line-height: 1.4;
         }
 
+        .info-message {
+            margin-top: 20px;
+            background: rgba(212, 175, 55, 0.1);
+            border: 1px solid rgba(212, 175, 55, 0.28);
+            color: #f3e5ab;
+            padding: 12px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            display: none;
+            text-align: center;
+            line-height: 1.45;
+        }
+
         .loading-spinner {
             display: none;
             width: 24px;
             height: 24px;
             border: 3px solid rgba(212, 175, 55, 0.2);
             border-radius: 50%;
-            border-top-color: var(--gold-primary);
+            border-top-color: var(--gold, #D4AF37);
             animation: spin 1s linear infinite;
             margin: 0 auto 20px auto;
         }
@@ -180,6 +194,7 @@
             </button>
 
             <div class="error-message" id="error-box"></div>
+            <div class="info-message" id="info-box"></div>
         </div>
     </main>
 
@@ -199,75 +214,150 @@
         const loginBtn = document.getElementById('login-btn');
         const loginCard = document.getElementById('login-card');
         const errorBox = document.getElementById('error-box');
+        const infoBox = document.getElementById('info-box');
 
-        // Extract redirect URL from query string
+        // Extract and sanitize same-origin redirect URL
         const urlParams = new URLSearchParams(window.location.search);
-        const redirectTarget = urlParams.get('redirect') || 'index.html';
+        const isLoggedOut = urlParams.get('logged_out') === '1';
+        const rawRedirect = urlParams.get('redirect') || 'index.html';
+        let redirectTarget = 'index.html';
+        try {
+            const parsed = new URL(rawRedirect, window.location.href);
+            const targetPath = parsed.pathname.toLowerCase();
+            if (
+                parsed.origin === window.location.origin &&
+                !targetPath.endsWith('/login.html') &&
+                !targetPath.endsWith('/access-denied.html')
+            ) {
+                redirectTarget = parsed.href;
+            }
+        } catch (e) {}
 
-        // Local file protocol handling (Firebase Auth requires HTTP/HTTPS)
-        if (window.location.protocol === 'file:') {
-            showError("Firebase Auth is not supported under file:// protocol. Local mode detected — proceeding automatically...");
-            setTimeout(() => {
-                window.location.href = redirectTarget;
-            }, 1200);
+        function clearApprovalKeys() {
+            try {
+                localStorage.removeItem('rj_user_approved');
+                localStorage.removeItem('rj_user_approved_email');
+                localStorage.removeItem('rj_user_approved_at');
+            } catch (e) {}
         }
 
-        // Check if user is already signed in and approved
-        auth.onAuthStateChanged(async (user) => {
-            if (user) {
+        function saveApprovalAndGo(email) {
+            try {
+                localStorage.setItem('rj_user_approved', 'true');
+                localStorage.setItem('rj_user_approved_email', email);
+                localStorage.setItem('rj_user_approved_at', String(Date.now()));
+            } catch (e) {}
+            window.location.replace(redirectTarget);
+        }
+
+        function clearApprovalAndDeny(userEmail) {
+            clearApprovalKeys();
+            window.location.replace('access-denied.html?email=' + encodeURIComponent(userEmail || ''));
+        }
+
+        function showInfo(msg) {
+            if (!infoBox) return;
+            infoBox.textContent = msg;
+            infoBox.style.display = 'block';
+        }
+
+        if (isLoggedOut) {
+            clearApprovalKeys();
+            if (window.location.protocol !== 'file:') {
+                showInfo('You have been signed out.');
+            }
+        }
+
+        window.addEventListener('pageshow', () => {
+            loginCard.classList.remove('spinner-active');
+        });
+
+        // Local file:// protocol handling (Firebase Google OAuth requires HTTP/HTTPS)
+        if (window.location.protocol === 'file:') {
+            clearApprovalKeys();
+            if (isLoggedOut) {
+                showInfo('Signed out of local preview. Click below to open the dashboard.');
+                loginBtn.innerHTML = 'Open Dashboard';
+                loginBtn.addEventListener('click', (e) => {
+                    e.stopImmediatePropagation();
+                    window.location.replace(redirectTarget);
+                }, { capture: true });
+            } else {
+                showInfo('Local preview mode detected — opening dashboard...');
+                setTimeout(() => {
+                    window.location.replace(redirectTarget);
+                }, 600);
+            }
+        } else {
+            let handlingSignOut = isLoggedOut;
+            if (isLoggedOut && typeof auth !== 'undefined' && auth && auth.currentUser) {
+                auth.signOut().catch(() => {}).finally(() => {
+                    handlingSignOut = false;
+                });
+            } else {
+                handlingSignOut = false;
+            }
+
+            // Check if user is already signed in and approved
+            auth.onAuthStateChanged(async (user) => {
+                if (handlingSignOut) return;
+                if (user) {
+                    loginCard.classList.add('spinner-active');
+                    try {
+                        const email = (user.email || '').toLowerCase();
+                        const doc = await db.collection('approved_users').doc(email).get();
+                        if (doc.exists) {
+                            saveApprovalAndGo(email);
+                        } else {
+                            await auth.signOut().catch(() => {});
+                            clearApprovalAndDeny(user.email);
+                        }
+                    } catch (err) {
+                        console.error("Verification error:", err);
+                        loginCard.classList.remove('spinner-active');
+                        showError("Unable to verify whitelist status. Please check your internet connection.");
+                    }
+                }
+            });
+
+            loginBtn.addEventListener('click', async () => {
                 loginCard.classList.add('spinner-active');
+                errorBox.style.display = 'none';
+                if (infoBox) infoBox.style.display = 'none';
+
+                const provider = new firebase.auth.GoogleAuthProvider();
+                provider.addScope('email');
+                provider.setCustomParameters({ prompt: 'select_account' });
+
                 try {
-                    const email = user.email.toLowerCase();
+                    const result = await auth.signInWithPopup(provider);
+                    const user = result.user;
+                    const email = (user.email || '').toLowerCase();
+
                     const doc = await db.collection('approved_users').doc(email).get();
+
                     if (doc.exists) {
-                        // User is approved, go to landing page or original redirect url
-                        window.location.href = redirectTarget;
+                        saveApprovalAndGo(email);
                     } else {
-                        // Signed in but not whitelisted
-                        window.location.href = 'access-denied.html?email=' + encodeURIComponent(user.email);
+                        await auth.signOut().catch(() => {});
+                        clearApprovalAndDeny(user.email);
                     }
                 } catch (err) {
-                    console.error("Verification error:", err);
+                    console.error("Login failed:", err);
                     loginCard.classList.remove('spinner-active');
-                    showError("Unable to verify whitelist status. Please check your internet connection.");
+                    
+                    if (err.code === 'auth/popup-blocked') {
+                        showError("Sign-in popup was blocked by your browser. Please enable popups or try again.");
+                    } else if (err.code === 'auth/unauthorized-domain') {
+                        showError("This local hostname is not authorized for Google Sign-In. Use localhost or the hosted domain.");
+                    } else if (err.code === 'auth/network-request-failed') {
+                        showError("Network connection error. Please check your internet and try again.");
+                    } else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
+                        showError("Authentication failed: " + err.message);
+                    }
                 }
-            }
-        });
-
-        loginBtn.addEventListener('click', async () => {
-            loginCard.classList.add('spinner-active');
-            errorBox.style.display = 'none';
-
-            const provider = new firebase.auth.GoogleAuthProvider();
-            // Optional: Request specific email profile scopes
-            provider.addScope('email');
-
-            try {
-                const result = await auth.signInWithPopup(provider);
-                const user = result.user;
-                const email = user.email.toLowerCase();
-
-                // Check whitelist status
-                const doc = await db.collection('approved_users').doc(email).get();
-
-                if (doc.exists) {
-                    window.location.href = redirectTarget;
-                } else {
-                    window.location.href = 'access-denied.html?email=' + encodeURIComponent(user.email);
-                }
-            } catch (err) {
-                console.error("Login failed:", err);
-                loginCard.classList.remove('spinner-active');
-                
-                if (err.code === 'auth/popup-blocked') {
-                    showError("Sign-in popup was blocked by your browser. Please enable popups or try again.");
-                } else if (err.code === 'auth/network-request-failed') {
-                    showError("Network connection error. Please check your internet and try again.");
-                } else {
-                    showError("Authentication failed: " + err.message);
-                }
-            }
-        });
+            });
+        }
 
         function showError(msg) {
             errorBox.textContent = msg;

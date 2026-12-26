@@ -12,11 +12,14 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 // ==========================================
 // App State
 // ==========================================
+const PRICE_LIST_CACHE_KEY = 'rj_price_list_cache_v1';
 let supabaseClient = null;
 let isConnected = false;
 let priceListItems = [];
 let realtimeChannel = null;
 let reconnectTimer = null;
+let hasCompletedInitialFetch = false;
+let wasDisconnected = false;
 
 let currentPerGram = 0;
 let isUnlocked = false;
@@ -169,6 +172,18 @@ function updateConnectionStatus(connected, label) {
 }
 
 function initSupabase() {
+    // Hydrate cached list immediately before network roundtrip
+    try {
+        const cached = localStorage.getItem(PRICE_LIST_CACHE_KEY);
+        if (cached) {
+            const parsed = JSON.parse(cached);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+                priceListItems = parsed;
+                renderTable();
+            }
+        }
+    } catch (e) {}
+
     if (SUPABASE_URL && SUPABASE_ANON_KEY) {
         try {
             supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -209,6 +224,10 @@ async function fetchData() {
             }
             return { ...item, margin_percentage: 0, category: cat };
         });
+        hasCompletedInitialFetch = true;
+        try {
+            localStorage.setItem(PRICE_LIST_CACHE_KEY, JSON.stringify(priceListItems));
+        } catch (e) {}
         renderTable();
         updateConnectionStatus(true, 'Live');
     } catch (err) {
@@ -237,8 +256,13 @@ function subscribeRealtime() {
             if (status === 'SUBSCRIBED') {
                 updateConnectionStatus(true, 'Live');
                 clearTimeout(reconnectTimer);
-                fetchData(); // Recover any data missed while offline
+                // Only re-fetch if recovering from a drop (initial load already runs fetchData)
+                if (wasDisconnected || !hasCompletedInitialFetch) {
+                    wasDisconnected = false;
+                    fetchData();
+                }
             } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+                wasDisconnected = true;
                 updateConnectionStatus(false, 'Reconnecting…');
                 clearTimeout(reconnectTimer);
                 reconnectTimer = setTimeout(subscribeRealtime, 4000);

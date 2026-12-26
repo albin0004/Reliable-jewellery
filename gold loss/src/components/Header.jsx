@@ -63,6 +63,13 @@ export default function Header({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* Left: App Logo & Branding */}
         <div className="flex items-center gap-3">
+          <a
+            href="../index.html"
+            title="Back to Reliable Jewellery Suite"
+            className="inline-flex items-center px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold border border-red-700 transition-colors shrink-0 no-underline"
+          >
+            ← Back
+          </a>
           <div className="w-10 h-10 rounded-xl bg-[#1b253b] text-white flex items-center justify-center shadow-xs shrink-0">
             <BookOpen className="w-5 h-5 stroke-[2]" />
           </div>

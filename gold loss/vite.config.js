@@ -20,16 +20,14 @@ function bundleToRootHtmlPlugin() {
         const srcFile = fs.existsSync(distDev) ? distDev : (fs.existsSync(distStandard) ? distStandard : null)
         if (srcFile) {
           const html = fs.readFileSync(srcFile, 'utf8')
+          const scriptMatch = html.match(/<script\b[^>]*type="module"[^>]*>[\s\S]*?<\/script>/i)
 
-          const scriptStart = html.indexOf('<script')
-          const scriptEnd = html.lastIndexOf('</script>') + '</script>'.length
-
-          if (scriptStart !== -1 && scriptEnd !== -1) {
-            const scriptTagAndCode = html.substring(scriptStart, scriptEnd)
-            const htmlWithoutScript = html.substring(0, scriptStart) + html.substring(scriptEnd)
+          if (scriptMatch) {
+            const scriptTagAndCode = scriptMatch[0]
+            const htmlWithoutScript = html.replace(scriptTagAndCode, '')
 
             // Convert to standard defer script so it runs without CORS/module restrictions on file://
-            const safeScript = scriptTagAndCode.replace(/^<script[^>]*>/, '<script defer>')
+            const safeScript = scriptTagAndCode.replace(/^<script[^>]*>/i, '<script defer>')
 
             // Put right before </body> so #root DOM element is parsed before execution
             // Use function callback so $ in minified JS is not treated as replacement patterns

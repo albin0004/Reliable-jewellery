@@ -2752,7 +2752,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const data = snapshot.val();
         if (!data) return;
 
-        if (data.deviceId !== syncDeviceId) {
+        if (data.deviceId !== syncDeviceId && data.lastUpdated !== lastAppliedRemoteTimestamp) {
           applyIncomingState(data);
         }
       }, (err) => {

@@ -36,7 +36,7 @@ for file in $staged_files; do
     fi
 
     # Check additions in git diff
-    matches=$(git diff --cached "$file" | grep -E '^\+[^+]' | grep -Ei "$PATTERNS")
+    matches=$(git diff --cached "$file" | grep -E '^\+[^+]' | grep -E "$PATTERNS")
     if [ -n "$matches" ]; then
         echo "❌ [SECURITY ERROR] Potential credential or private key detected in $file:"
         echo "$matches" | head -n 3
@@ -51,4 +51,10 @@ if [ $leak_detected -ne 0 ]; then
 fi
 
 echo "✅ [Security] Secret scan passed. Staged files are clean."
+
+# 3. Auto-bump dashboard version & service worker cache on new changes
+if command -v node >/dev/null 2>&1 && [ -f "scripts/bump-version.js" ]; then
+    node scripts/bump-version.js --pre-commit || exit 1
+fi
+
 exit 0

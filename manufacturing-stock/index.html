@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <title>Manufacturing Stock</title>
+
+  <!-- Google Fonts: Plus Jakarta Sans, Inter & JetBrains Mono for Tabular Numerals -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Application Styles -->
+  <link rel="stylesheet" href="styles.css" />
+
+  <!-- Firebase SDKs (App, Auth, Firestore for Auth Shield + Realtime DB v10.14.1 Compat) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <script src="../firebase-config.js"></script>
+  <script src="../auth-shield.js"></script>
+
+  <!-- html2canvas for 3x High-DPI WhatsApp Image Export -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+</head>
+<body>
+  <!-- Mobile Drawer Backdrop -->
+  <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- ==================== SIDEBAR NAVIGATION ==================== -->
+    <aside id="appSidebar" class="sidebar" aria-label="Sheet Navigation">
+      <!-- Brand Header -->
+      <div class="sidebar-header">
+        <div class="brand-lockup">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+              <line x1="3" y1="9" x2="21" y2="9"></line>
+              <line x1="3" y1="15" x2="21" y2="15"></line>
+              <line x1="9" y1="9" x2="9" y2="21"></line>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-title">Manufacturing Stock</span>
+          </div>
+        </div>
+        <button id="closeSidebarBtn" class="icon-btn mobile-only" type="button" aria-label="Close navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Navigation Scroll Area -->
+      <div class="sidebar-scroll">
+        <!-- 1. MASTER DASHBOARD TAB (Placed at the very top) -->
+        <div class="nav-section">
+          <div class="nav-section-label">OVERVIEW</div>
+          <button
+            id="navMasterBtn"
+            type="button"
+            class="nav-tab-item nav-tab-master active"
+            data-target="master"
+          >
+            <span class="nav-tab-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
+                <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
+                <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
+                <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
+              </svg>
+            </span>
+            <span class="nav-tab-label">Master</span>
+            <span id="masterNavBadge" class="nav-tab-badge">0</span>
+          </button>
+        </div>
+
+        <!-- 2. DYNAMIC UNLINKED SHEETS -->
+        <div class="nav-divider" role="separator"></div>
+        <div class="nav-section nav-section-unlinked">
+          <div class="nav-section-header">
+            <span class="nav-section-label">UNLINKED / SCRATCHPAD</span>
+            <button id="addUnlinkedSheetSidebarBtn" type="button" class="btn-add-sheet-inline btn-add-unlinked-inline" title="Create a new unlinked sheet">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>+ Add Unlinked</span>
+            </button>
+          </div>
+          <div id="unlinkedSheetsNavList" class="unlinked-sheets-nav-list" role="tablist" aria-label="Unlinked Sheets">
+            <!-- Dynamically populated unlinked sheet tabs -->
+          </div>
+        </div>
+
+        <!-- 3. DYNAMIC LINKED SHEETS -->
+        <div class="nav-divider" role="separator"></div>
+        <div class="nav-section nav-section-sheets">
+          <div class="nav-section-header">
+            <span class="nav-section-label">LINKED SHEETS</span>
+            <button id="addSheetSidebarBtn" type="button" class="btn-add-sheet-inline" title="Create a new linked sheet">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>+ Add Sheet</span>
+            </button>
+          </div>
+          <div id="linkedSheetsNavList" class="linked-sheets-nav-list" role="tablist" aria-label="Linked Sheets">
+            <!-- Dynamically populated linked sheet tabs -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Sidebar Footer: Add Sheet CTA & Sync Status -->
+      <div class="sidebar-footer">
+        <button id="addSheetFooterBtn" type="button" class="btn-primary-full">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>+ Add Sheet</span>
+        </button>
+        <div class="sidebar-meta-row">
+          <button id="openFirebaseModalSidebarBtn" type="button" class="sidebar-db-btn" title="Firebase Realtime Database Settings">
+            <span id="sidebarSyncDot" class="sync-dot synced"></span>
+            <span id="sidebarSyncLabel">Firebase Sync</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ==================== MAIN WORKSPACE AREA ==================== -->
+    <div class="main-area">
+      <!-- Top Application Bar -->
+      <header id="appTopbar" class="topbar">
+        <div class="topbar-left">
+          <button id="openSidebarBtn" class="icon-btn sidebar-toggle-btn" type="button" aria-label="Toggle navigation sidebar" title="Toggle Sidebar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+          </button>
+
+          <a href="../index.html" class="suite-back-link" title="Back to Reliable Jewellery Suite">
+            <span>← Back</span>
+          </a>
+
+          <!-- Clean Heading ("Dashboard" on Master, or Editable Sheet Title) -->
+          <div class="sheet-title-group">
+            <div class="sheet-title-editor-wrap">
+              <h1 id="staticViewTitle" class="view-heading">Dashboard</h1>
+              <div id="editableTitleContainer" class="editable-title-container hidden">
+                <input
+                  id="sheetTitleInput"
+                  type="text"
+                  class="sheet-title-input"
+                  value="Sheet 1"
+                  maxlength="80"
+                  aria-label="Editable Sheet Title"
+                />
+                <span class="edit-title-hint">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 20h9"></path>
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                  </svg>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <!-- Connection & Sync Status Pill -->
+          <button
+            id="syncStatusBtn"
+            type="button"
+            class="sync-status-pill"
+            title="Firebase Sync Settings"
+          >
+            <span id="syncStatusDot" class="sync-dot synced"></span>
+            <span id="syncStatusText" class="sync-status-text">Synced</span>
+          </button>
+
+          <!-- Clean Undo & Redo Icon Buttons -->
+          <div class="history-btn-group" role="group" aria-label="Undo and Redo">
+            <button
+              id="undoBtn"
+              type="button"
+              class="toolbar-btn toolbar-btn-icon-only"
+              disabled
+              title="Undo"
+              aria-label="Undo"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7v6h6"></path>
+                <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
+              </svg>
+            </button>
+            <button
+              id="redoBtn"
+              type="button"
+              class="toolbar-btn toolbar-btn-icon-only"
+              disabled
+              title="Redo"
+              aria-label="Redo"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 7v6h-6"></path>
+                <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"></path>
+              </svg>
+            </button>
+          </div>
+
+          <!-- WhatsApp Share / Copy HD Button -->
+          <button
+            id="shareImageBtn"
+            type="button"
+            class="toolbar-btn btn-whatsapp-outline"
+            title="Share or Copy HD Image"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3"></circle>
+              <circle cx="6" cy="12" r="3"></circle>
+              <circle cx="18" cy="19" r="3"></circle>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+            </svg>
+            <span class="btn-label-desktop">Share / Copy HD</span>
+          </button>
+
+          <!-- Download HD Image Button -->
+          <button
+            id="downloadHdImageBtn"
+            type="button"
+            class="toolbar-btn btn-export-hd"
+            title="Download HD Image"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Download HD Image</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Connection & Database Linkage Warning Banner -->
+      <div id="dbConnectionBanner" class="db-connection-banner" role="alert" aria-live="assertive">
+        <div class="db-connection-banner-inner">
+          <div class="db-banner-icon-wrap" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+              <line x1="12" y1="9" x2="12" y2="13"></line>
+              <line x1="12" y1="17" x2="12.01" y2="17"></line>
+            </svg>
+          </div>
+          <div class="db-banner-text-group">
+            <span class="db-banner-headline">Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.</span>
+            <span class="db-banner-subline">100% live Firebase Realtime Database mode enforced. All interactive edits are locked while disconnected.</span>
+          </div>
+        </div>
+        <button id="reconnectDbBtn" type="button" class="btn-db-retry" title="Retry database connection">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+          <span>Retry Linkage</span>
+        </button>
+      </div>
+
+      <!-- ==================== VIEW 1: MASTER DASHBOARD ==================== -->
+      <main id="masterView" class="workspace-view">
+        <div class="workspace-container master-dashboard-container">
+          <!-- Executive Summary KPI Cards (Clean, contained, zero clutter) -->
+          <section class="master-kpi-grid" aria-label="Dashboard Summary Metrics">
+            <div class="kpi-card">
+              <div class="kpi-card-label">Linked Sheets</div>
+              <div id="kpiTotalSheets" class="kpi-card-value tabular-nums">1</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-card-label">Grand Total Number</div>
+              <div id="kpiGrandTotalNumber" class="kpi-card-value tabular-nums">1</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-card-label">Grand Total Weight</div>
+              <div id="kpiGrandTotalWeight" class="kpi-card-value tabular-nums">0</div>
+            </div>
+          </section>
+
+          <!-- Master 3-Column Spreadsheet Table Card (Clean, contained 900px, 40%-30%-30%) -->
+          <section class="sheet-card master-table-card" id="masterCaptureCard">
+            <div class="table-responsive-wrapper">
+              <table id="masterSummaryTable" class="ledger-table master-summary-table">
+                <colgroup>
+                  <col class="col-master-name-width" />
+                  <col class="col-master-number-width" />
+                  <col class="col-master-weight-width" />
+                </colgroup>
+                <thead>
+                  <tr class="master-header-row">
+                    <th class="col-master-name" scope="col">Sheet Name</th>
+                    <th class="col-master-number num-col" scope="col">Total Number</th>
+                    <th class="col-master-weight num-col" scope="col">Total Weight</th>
+                  </tr>
+                </thead>
+                <tbody id="masterTableBody">
+                  <!-- Dynamically populated rows for each linked sheet -->
+                </tbody>
+                <tfoot>
+                  <tr class="master-grand-total-row">
+                    <td class="grand-total-label-cell">
+                      <span class="footer-total-badge">GRAND TOTAL</span>
+                    </td>
+                    <td id="masterGrandTotalNumberCell" class="num-col grand-total-value-cell tabular-nums">0</td>
+                    <td id="masterGrandTotalWeightCell" class="num-col grand-total-value-cell grand-total-weight-val tabular-nums">0</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <!-- ==================== VIEW 2: SHEET EDITOR (LINKED & UNLINKED) ==================== -->
+      <main id="sheetView" class="workspace-view hidden">
+        <div class="workspace-container">
+          <!-- Sheet Controls & High-Contrast Multi-Row Color Highlighting Toolbar -->
+          <section class="sheet-toolbar-card" aria-label="Sheet Formatting and Row Actions">
+            <!-- Left: Single Clean + Add Row, Enable Edit Toggle & Delete Selected Buttons -->
+            <div class="sheet-toolbar-group">
+              <button id="addRowTopBtn" type="button" class="toolbar-btn btn-primary-accent" title="Add Row">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                <span>+ Add Row</span>
+              </button>
+
+              <button
+                id="enableEditToggleBtn"
+                type="button"
+                class="toolbar-btn btn-edit-toggle"
+                aria-pressed="false"
+                title="Toggle structural editing (rename sheets/columns, add/delete/rearrange columns)"
+              >
+                <span class="edit-toggle-switch" aria-hidden="true">
+                  <span class="edit-toggle-knob"></span>
+                </span>
+                <span id="enableEditToggleLabel">Enable Edit</span>
+              </button>
+
+              <button id="addUnlinkedSheetToolbarBtn" type="button" class="toolbar-btn btn-transfer-subtle hidden" title="Create a new unlinked sheet">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                <span>+ Add Unlinked</span>
+              </button>
+
+              <button id="deleteSelectedRowsBtn" type="button" class="toolbar-btn btn-danger-subtle hidden">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+                <span id="deleteSelectedRowsLabel">Delete Selected (0)</span>
+              </button>
+
+              <button id="transferSelectedRowsBtn" type="button" class="toolbar-btn btn-transfer-subtle hidden" title="Transfer selected rows to Unlinked Sheet">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                  <polyline points="16 17 21 12 16 7"></polyline>
+                  <line x1="21" y1="12" x2="9" y2="12"></line>
+                </svg>
+                <span id="transferSelectedRowsLabel">Transfer to Unlinked (0)</span>
+              </button>
+            </div>
+
+            <!-- Right: Distinct High-Contrast Row Highlight Color Palette -->
+            <div class="color-palette-toolbar" role="group" aria-label="Row Highlight Color Palette">
+              <div class="palette-label-group">
+                <span id="selectionColorHint" class="palette-label">Highlight:</span>
+              </div>
+              <div class="color-swatches-list">
+                <button type="button" class="color-swatch swatch-none" data-color="none" title="Clear / No Color" aria-label="Clear highlight color">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+                <button type="button" class="color-swatch swatch-amber" data-color="amber" title="Warm Amber / Gold" aria-label="Warm Amber"></button>
+                <button type="button" class="color-swatch swatch-emerald" data-color="emerald" title="Emerald / Mint Green" aria-label="Emerald Green"></button>
+                <button type="button" class="color-swatch swatch-rose" data-color="rose" title="Coral / Rose Red" aria-label="Coral Rose"></button>
+                <button type="button" class="color-swatch swatch-peach" data-color="peach" title="Warm Peach / Orange" aria-label="Warm Peach"></button>
+                <button type="button" class="color-swatch swatch-magenta" data-color="magenta" title="Soft Magenta / Pink" aria-label="Soft Magenta"></button>
+                <button type="button" class="color-swatch swatch-lime" data-color="lime" title="Lime / Chartreuse" aria-label="Lime Chartreuse"></button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Main Sheet Data Grid Card -->
+          <section class="sheet-card" id="activeSheetCaptureCard">
+            <div class="table-responsive-wrapper" id="sheetTableScrollWrapper">
+              <table id="sheetDataGrid" class="ledger-table sheet-data-table">
+                <colgroup id="sheetColGroup">
+                  <col class="col-width-drag" />
+                  <col class="col-width-select" />
+                  <col id="colDefNumber" class="col-width-number" />
+                  <col id="colDef_details" data-col-id="details" class="col-width-details" />
+                  <col id="colDef_weight1" data-col-id="weight1" class="col-width-weight1" />
+                  <col id="colDef_weight2" data-col-id="weight2" class="col-width-weight2" />
+                  <col id="colDef_date" data-col-id="date" class="col-width-date" />
+                  <col id="colDef_name" data-col-id="name" class="col-width-name" />
+                  <col id="colDef_conNo" data-col-id="conNo" class="col-width-conno" />
+                  <col class="col-width-actions" />
+                </colgroup>
+                <thead>
+                  <tr id="sheetHeaderRow">
+                    <th class="col-drag ui-control-col" scope="col" aria-label="Reorder Rows" title="Drag handles to reorder rows"></th>
+                    <th class="col-select ui-control-col" scope="col">
+                      <input
+                        id="selectAllRowsCheckbox"
+                        type="checkbox"
+                        class="row-checkbox"
+                        title="Select all rows"
+                        aria-label="Select all rows"
+                      />
+                    </th>
+                    <th class="col-number sticky-col" scope="col">Number</th>
+                    <th class="col-details col-reorderable" scope="col" data-col-id="details">Details</th>
+                    <th class="col-weight1 num-col col-reorderable" scope="col" data-col-id="weight1">Weight 1</th>
+                    <th class="col-weight2 num-col col-reorderable" scope="col" data-col-id="weight2">Weight 2</th>
+                    <th class="col-date col-reorderable" scope="col" data-col-id="date">Date</th>
+                    <th class="col-name col-reorderable" scope="col" data-col-id="name">Name</th>
+                    <th class="col-conno col-reorderable" scope="col" id="thConNo" data-col-id="conNo">CON NO</th>
+                    <th class="col-actions ui-control-col" scope="col" aria-label="Add Column / Row Actions">
+                      <button id="addColumnHeaderBtn" type="button" class="btn-add-col-inline" title="Add custom column (up to 4)" aria-label="Add custom column">+</button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody id="sheetTableBody">
+                  <!-- Dynamically rendered data rows with drag handles & reorder controls -->
+                </tbody>
+                <tfoot>
+                  <tr id="sheetFooterRow" class="sheet-summary-footer-row">
+                    <td class="ui-control-col"></td>
+                    <td class="ui-control-col"></td>
+                    <td id="sheetFooterRowCount" class="sticky-col footer-number-cell tabular-nums">1</td>
+                    <td class="footer-label-cell">
+                      <span class="footer-total-badge">TOTAL WEIGHT 1</span>
+                    </td>
+                    <td id="sheetFooterWeight1Total" class="num-col footer-weight1-total-cell tabular-nums">0</td>
+                    <td id="sheetFooterWeight2Total" class="num-col footer-weight2-total-cell tabular-nums">0</td>
+                    <td id="sheetFooterSpacerCell" colspan="3" class="footer-spacer-cell"></td>
+                    <td class="ui-control-col"></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <!-- Sheet Bottom Bar -->
+            <div class="sheet-card-footer">
+              <div class="sheet-footer-left">
+                <button id="addRowBottomBtn" type="button" class="btn-add-row-bottom">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  </svg>
+                  <span>+ Add Row</span>
+                </button>
+              </div>
+              <div class="sheet-footer-right">
+                <button id="deleteCurrentSheetBtn" type="button" class="btn-delete-sheet-link">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                  </svg>
+                  <span>Delete Sheet</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <!-- Mobile Bottom Navigation Bar -->
+      <nav class="mobile-bottom-nav mobile-only" aria-label="Quick Mobile Navigation">
+        <button id="mobileNavMasterBtn" type="button" class="mobile-nav-item active">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
+            <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
+            <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
+            <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
+          </svg>
+          <span>Master</span>
+        </button>
+        <button id="mobileNavUnlinkedBtn" type="button" class="mobile-nav-item">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+          </svg>
+          <span>Unlinked</span>
+        </button>
+        <button id="mobileNavSheetsDrawerBtn" type="button" class="mobile-nav-item">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="8" y1="6" x2="21" y2="6"></line>
+            <line x1="8" y1="12" x2="21" y2="12"></line>
+            <line x1="8" y1="18" x2="21" y2="18"></line>
+            <line x1="3" y1="6" x2="3.01" y2="6"></line>
+            <line x1="3" y1="12" x2="3.01" y2="12"></line>
+            <line x1="3" y1="18" x2="3.01" y2="18"></line>
+          </svg>
+          <span id="mobileActiveSheetLabel">Sheets</span>
+        </button>
+        <button id="mobileNavAddSheetBtn" type="button" class="mobile-nav-item">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>+ Sheet</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- 1. Deletion Confirmation Modal (Sheets, Rows & Columns) -->
+  <div id="deleteSheetModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="deleteSheetModalTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="deleteSheetModalTitle" class="modal-title">Confirm Deletion</h3>
+        <button id="closeDeleteModalBtn" type="button" class="icon-btn" aria-label="Close modal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="deleteModalPromptText" class="modal-desc">
+          Are you sure you want to delete <strong id="deleteSheetTargetName">Sheet 1</strong>? Please confirm to proceed.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelDeleteSheetBtn" type="button" class="toolbar-btn btn-subtle">Cancel</button>
+        <button id="confirmDeleteSheetBtn" type="button" class="toolbar-btn btn-danger-solid">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Create New Unlinked Sheet Modal -->
+  <div id="createUnlinkedSheetModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="createUnlinkedModalTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="createUnlinkedModalTitle" class="modal-title">Create Unlinked Sheet</h3>
+        <button id="closeCreateUnlinkedModalBtn" type="button" class="icon-btn" aria-label="Close modal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Create a new isolated Unlinked sheet (excluded from Master Dashboard totals).</p>
+        <label for="newUnlinkedSheetNameInput" class="form-label">Sheet Name</label>
+        <input id="newUnlinkedSheetNameInput" type="text" class="form-input" maxlength="80" placeholder="e.g., Unlinked Page 2" autocomplete="off" />
+        <p id="newUnlinkedSheetError" class="form-error-msg hidden" role="alert"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelCreateUnlinkedBtn" type="button" class="toolbar-btn btn-subtle">Cancel</button>
+        <button id="confirmCreateUnlinkedBtn" type="button" class="toolbar-btn btn-amber-solid">Create Sheet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Transfer Destination Selection Modal -->
+  <div id="transferToUnlinkedModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="transferModalTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="transferModalTitle" class="modal-title">Transfer to Unlinked Sheet</h3>
+        <button id="closeTransferModalBtn" type="button" class="icon-btn" aria-label="Close modal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="transferModalSummary" class="modal-desc">Choose the destination Unlinked sheet:</p>
+        <div id="transferDestinationList" class="transfer-destination-list" role="radiogroup" aria-label="Destination Unlinked Sheet"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelTransferModalBtn" type="button" class="toolbar-btn btn-subtle">Cancel</button>
+        <button id="confirmTransferModalBtn" type="button" class="toolbar-btn btn-amber-solid">Transfer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Live Firebase Database Status & Backup Modal (Zero manual config prompts) -->
+  <div id="firebaseConfigModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="firebaseModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="firebaseModalTitle" class="modal-title">Live Firebase Realtime Database</h3>
+        <button id="closeFirebaseModalBtn" type="button" class="icon-btn" aria-label="Close modal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="sync-engine-status-box">
+          <div class="sync-engine-row">
+            <span class="sync-engine-label">Database Linkage:</span>
+            <span id="modalSyncEngineBadge" class="status-pill-tag status-pill-disconnected">Live Database Disconnected</span>
+          </div>
+        </div>
+
+        <div class="backup-section">
+          <div class="backup-section-title">Verified JSON Snapshot</div>
+          <div class="backup-btn-row">
+            <button id="exportJsonBackupBtn" type="button" class="toolbar-btn btn-subtle">
+              Download JSON Backup
+            </button>
+            <label class="toolbar-btn btn-subtle file-upload-label">
+              <span>Restore JSON Backup</span>
+              <input id="importJsonBackupInput" type="file" accept=".json" class="hidden" />
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="closeFirebaseModalFooterBtn" type="button" class="toolbar-btn btn-subtle">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offscreen High-DPI Export Sandbox for html2canvas WhatsApp Image Generation -->
+  <div id="hdExportStage" class="hd-export-stage" aria-hidden="true"></div>
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- Application Scripts -->
+  <script src="firebase-config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

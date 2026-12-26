@@ -29,7 +29,7 @@
             max-width: 460px;
             width: 100%;
             text-align: center;
-            box-shadow: var(--shadow-card);
+            box-shadow: var(--shadow, 0 8px 32px rgba(0, 0, 0, 0.45));
             transition: transform 0.3s ease;
         }
 
@@ -67,7 +67,7 @@
 
         .email-display {
             background: rgba(255, 255, 255, 0.05);
-            border: var(--border-glass);
+            border: 1px solid var(--border);
             border-radius: 8px;
             padding: 10px 15px;
             font-family: monospace;
@@ -111,7 +111,7 @@
         }
 
         .btn-primary {
-            background: var(--gradient-gold);
+            background: linear-gradient(135deg, #F3E5AB 0%, #D4AF37 50%, #AA8C2C 100%);
             border: none;
             color: #000;
             font-weight: 600;
@@ -170,6 +170,10 @@
             </div>
             <h2>Access Denied</h2>
             <p>You do not have permission to access this portal.</p>
+            <div class="email-display" id="denied-email" style="display: none;"></div>
+            <div class="actions-group">
+                <button type="button" class="btn-action btn-primary" id="switch-account-btn">Sign in with another account</button>
+            </div>
         </div>
     </main>
 
@@ -177,7 +181,32 @@
         &copy; 2026 Reliable Jewellery. Crafted for Excellence.
     </footer>
 
-    <!-- Firebase config initialization (Not needed on plain page) -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+    <script src="./firebase-config.js"></script>
+    <script>
+        try {
+            localStorage.removeItem('rj_user_approved');
+            localStorage.removeItem('rj_user_approved_email');
+            localStorage.removeItem('rj_user_approved_at');
+        } catch (e) {}
+
+        const emailParam = new URLSearchParams(window.location.search).get('email');
+        const emailBox = document.getElementById('denied-email');
+        if (emailParam && emailBox) {
+            emailBox.textContent = emailParam;
+            emailBox.style.display = 'inline-block';
+        }
+
+        if (typeof auth !== 'undefined' && auth && typeof auth.signOut === 'function') {
+            auth.signOut().catch(() => {});
+        }
+
+        document.getElementById('switch-account-btn')?.addEventListener('click', () => {
+            window.location.replace('login.html');
+        });
+    </script>
 </body>
 
 </html>

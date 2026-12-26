@@ -300,20 +300,26 @@ input[type=number] {
     position: absolute;
     top: 20px;
     left: 20px;
-    color: var(--text-secondary);
+    background: #dc2626;
+    border: 1px solid #b91c1c;
+    border-radius: 8px;
+    padding: 7px 14px;
+    color: #ffffff;
     text-decoration: none;
     font-weight: 600;
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
-    font-size: 1rem;
+    gap: 6px;
+    font-size: 0.9rem;
     cursor: pointer;
-    transition: color 0.2s;
+    transition: background-color 0.2s, border-color 0.2s;
     z-index: 100;
 }
 
 .back-home-btn:hover {
-    color: var(--accent-gold);
+    background: #b91c1c;
+    border-color: #991b1b;
+    color: #ffffff;
 }
 
 * {
