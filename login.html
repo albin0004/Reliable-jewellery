@@ -265,6 +265,11 @@
             clearApprovalKeys();
             if (window.location.protocol !== 'file:') {
                 showInfo('You have been signed out.');
+                try {
+                    const cleanUrl = new URL(window.location.href);
+                    cleanUrl.searchParams.delete('logged_out');
+                    window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+                } catch (e) {}
             }
         }
 
@@ -289,18 +294,17 @@
                 }, 600);
             }
         } else {
-            let handlingSignOut = isLoggedOut;
-            if (isLoggedOut && typeof auth !== 'undefined' && auth && auth.currentUser) {
-                auth.signOut().catch(() => {}).finally(() => {
-                    handlingSignOut = false;
-                });
-            } else {
-                handlingSignOut = false;
-            }
+            let pendingLogoutSignOut = isLoggedOut;
 
             // Check if user is already signed in and approved
             auth.onAuthStateChanged(async (user) => {
-                if (handlingSignOut) return;
+                if (pendingLogoutSignOut) {
+                    pendingLogoutSignOut = false;
+                    if (user) {
+                        await auth.signOut().catch(() => {});
+                    }
+                    return;
+                }
                 if (user) {
                     loginCard.classList.add('spinner-active');
                     try {
@@ -314,6 +318,14 @@
                         }
                     } catch (err) {
                         console.error("Verification error:", err);
+                        const email = (user.email || '').toLowerCase();
+                        if (
+                            localStorage.getItem('rj_user_approved') === 'true' &&
+                            localStorage.getItem('rj_user_approved_email') === email
+                        ) {
+                            saveApprovalAndGo(email);
+                            return;
+                        }
                         loginCard.classList.remove('spinner-active');
                         showError("Unable to verify whitelist status. Please check your internet connection.");
                     }
@@ -321,6 +333,7 @@
             });
 
             loginBtn.addEventListener('click', async () => {
+                pendingLogoutSignOut = false;
                 loginCard.classList.add('spinner-active');
                 errorBox.style.display = 'none';
                 if (infoBox) infoBox.style.display = 'none';
@@ -330,6 +343,9 @@
                 provider.setCustomParameters({ prompt: 'select_account' });
 
                 try {
+                    if (firebase.auth.Auth && firebase.auth.Auth.Persistence) {
+                        await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+                    }
                     const result = await auth.signInWithPopup(provider);
                     const user = result.user;
                     const email = (user.email || '').toLowerCase();

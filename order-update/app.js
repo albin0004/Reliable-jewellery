@@ -580,6 +580,7 @@
   let firebaseConnected = false;
   let hasLoadedInitialSnapshot = false;
   let isApplyingRemoteUpdate = false;
+  let connectGraceTimer = null;
   const instanceClientId = generateId('client');
 
   // Debounced Column AutoFit Timer
@@ -937,6 +938,9 @@
     if (status === 'saving') {
       dom.syncStatusText.textContent = 'Syncing...';
       dom.sidebarSyncLabel.textContent = 'Syncing...';
+    } else if (status === 'connecting') {
+      dom.syncStatusText.textContent = 'Connecting...';
+      dom.sidebarSyncLabel.textContent = 'Connecting...';
     } else if (status === 'synced') {
       dom.syncStatusText.textContent = 'Live DB Connected';
       dom.sidebarSyncLabel.textContent = 'Live DB Connected';
@@ -1048,6 +1052,10 @@
     firebaseConnected = connected;
 
     if (connected) {
+      if (connectGraceTimer) {
+        clearTimeout(connectGraceTimer);
+        connectGraceTimer = null;
+      }
       document.body.classList.remove('db-disconnected');
       if (dom.dbConnectionBanner) dom.dbConnectionBanner.classList.add('hidden');
       setSyncIndicator('synced');
@@ -1059,7 +1067,20 @@
       if (!wasLinked) {
         showToast('Connected to Live Database');
       }
+    } else if (reason === 'connecting' && navigator.onLine !== false) {
+      document.body.classList.remove('db-disconnected');
+      if (dom.dbConnectionBanner) dom.dbConnectionBanner.classList.add('hidden');
+      setSyncIndicator('connecting');
+      if (dom.modalSyncEngineBadge) {
+        dom.modalSyncEngineBadge.textContent = 'Connecting to Live Database...';
+        dom.modalSyncEngineBadge.className = 'status-pill-tag status-pill-disconnected';
+      }
+      disableDataEntry();
     } else {
+      if (connectGraceTimer) {
+        clearTimeout(connectGraceTimer);
+        connectGraceTimer = null;
+      }
       document.body.classList.add('db-disconnected');
       if (dom.dbConnectionBanner) dom.dbConnectionBanner.classList.remove('hidden');
       setSyncIndicator('offline', 'Disconnected (Locked)');
@@ -1430,6 +1451,10 @@
 
     try {
       FirebaseSyncManager.detachAllListeners();
+      if (connectGraceTimer) {
+        clearTimeout(connectGraceTimer);
+        connectGraceTimer = null;
+      }
 
       if (!firebaseAppInstance) {
         const existingApp = window.firebase.apps.find((app) => app.name === 'order-update');
@@ -1438,21 +1463,56 @@
 
       firebaseDb = window.firebase.database(firebaseAppInstance);
 
-      // Monitor live database connectivity via .info/connected
       let hasConnectedOnce = false;
+      let hasConfirmedRestConnection = false;
+      let lastAppliedUpdatedAt = 0;
+
+      // Show disconnected warning only if live connection does not succeed within 4.5s
+      connectGraceTimer = setTimeout(() => {
+        if (!isDatabaseLinked) {
+          setDatabaseLinkageState(false, 'timeout');
+        }
+      }, 4500);
+
+      // Fast-path parallel REST fetch (1 RTT) so live data renders & unlocks without waiting for cold WebSocket handshake
+      const earlyPromise = window.__earlyOrderLedgerPromise || (
+        window.location.protocol !== 'file:' && typeof fetch === 'function'
+          ? fetch(`${config.databaseURL}/masterLedgerV1.json`, { cache: 'no-store' })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : null
+      );
+      window.__earlyOrderLedgerPromise = null;
+
+      if (earlyPromise && typeof earlyPromise.then === 'function') {
+        earlyPromise.then((restVal) => {
+          if (!restVal || typeof restVal !== 'object') return;
+          hasConfirmedRestConnection = true;
+          if (!hasLoadedInitialSnapshot) {
+            hasLoadedInitialSnapshot = true;
+            const remoteTs = Number(restVal.updatedAt || 0);
+            if (remoteTs) lastAppliedUpdatedAt = remoteTs;
+            applyIncomingExternalState(restVal);
+          }
+          setDatabaseLinkageState(true);
+        }).catch(() => {});
+      }
+
+      // Monitor live database connectivity via .info/connected
       const infoRef = firebaseDb.ref('.info/connected');
       FirebaseSyncManager.attachListener(infoRef, 'value', (snap) => {
         const connected = snap.val() === true;
         if (connected) {
           hasConnectedOnce = true;
           setDatabaseLinkageState(true);
-        } else {
-          setDatabaseLinkageState(false, hasConnectedOnce ? 'connection-lost' : 'connecting');
+        } else if (hasConnectedOnce) {
+          setDatabaseLinkageState(false, 'connection-lost');
+        } else if (!hasConfirmedRestConnection && !isDatabaseLinked) {
+          setDatabaseLinkageState(false, 'connecting');
         }
       });
 
       // Exclusive live database listener (single source of truth)
-      let lastAppliedUpdatedAt = 0;
       const rootRef = firebaseDb.ref('masterLedgerV1');
       FirebaseSyncManager.attachListener(rootRef, 'value', (snapshot) => {
         const remoteVal = snapshot.val();
@@ -5110,18 +5170,11 @@
   /* ==========================================================================
      17. INITIALIZATION (STRICT LIVE DATABASE LINKAGE)
      ========================================================================== */
-  async function init() {
+  function init() {
     toggleEditMode(false);
     bindEvents();
     renderApp();
-    setDatabaseLinkageState(false, 'connecting');
-
-    if (window.FirebaseConfigLoader && typeof window.FirebaseConfigLoader.loadConfig === 'function') {
-      try {
-        await window.FirebaseConfigLoader.loadConfig();
-      } catch (_) {}
-    }
-
+    setDatabaseLinkageState(false, navigator.onLine === false ? 'offline' : 'connecting');
     initFirebaseConnection();
   }
 

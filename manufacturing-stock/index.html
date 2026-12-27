@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
   <title>Manufacturing Stock</title>
 
+  <!-- Preconnect to Firebase Auth, Firestore & Realtime DB for faster handshake -->
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
+  <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin />
+  <link rel="preconnect" href="https://manufacturing-stocks-default-rtdb.asia-southeast1.firebasedatabase.app" crossorigin />
+
   <!-- Google Fonts: Plus Jakarta Sans, Inter & JetBrains Mono for Tabular Numerals -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -13,16 +19,27 @@
   <!-- Application Styles -->
   <link rel="stylesheet" href="styles.css" />
 
-  <!-- Firebase SDKs (App, Auth, Firestore for Auth Shield + Realtime DB v10.14.1 Compat) -->
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <!-- Firebase SDKs (Shared v10.8.0 browser-cached SDKs for Auth Shield + Realtime DB) -->
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
   <script src="../firebase-config.js"></script>
   <script src="../auth-shield.js"></script>
+  <script>
+    if (window.location.protocol !== 'file:' && typeof fetch === 'function') {
+      window.__earlyMfgLedgerPromise = fetch(
+        'https://manufacturing-stocks-default-rtdb.asia-southeast1.firebasedatabase.app/masterLedgerV1.json',
+        { cache: 'no-store' }
+      ).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).catch(function () { return null; });
+    }
+  </script>
 
-  <!-- html2canvas for 3x High-DPI WhatsApp Image Export -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <!-- html2canvas for 3x High-DPI WhatsApp Image Export (deferred so it never blocks DB boot) -->
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 </head>
 <body>
   <!-- Mobile Drawer Backdrop -->

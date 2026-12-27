@@ -45,18 +45,25 @@ if (firebaseConfig.apiKey === "YOUR_API_KEY") {
 // Initialize Firebase
 if (firebase.apps.length === 0) {
     firebase.initializeApp(firebaseConfig);
-    
-    // Enable Firestore Offline Persistence
-    firebase.firestore().enablePersistence({ synchronizeTabs: true })
-        .catch((err) => {
-            if (err.code === 'failed-precondition') {
-                console.warn("Firestore offline persistence: Multiple tabs open, persistence disabled.");
-            } else if (err.code === 'unimplemented') {
-                console.warn("Firestore offline persistence: Not supported by this browser.");
-            }
-        });
+
+    // Ensure Auth session stays active across browser close/reopen until explicit sign-out
+    if (typeof firebase.auth === 'function' && firebase.auth.Auth && firebase.auth.Auth.Persistence) {
+        firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+    }
+
+    // Enable Firestore Offline Persistence when Firestore SDK is loaded
+    if (typeof firebase.firestore === 'function') {
+        firebase.firestore().enablePersistence({ synchronizeTabs: true })
+            .catch((err) => {
+                if (err.code === 'failed-precondition') {
+                    console.warn("Firestore offline persistence: Multiple tabs open, persistence disabled.");
+                } else if (err.code === 'unimplemented') {
+                    console.warn("Firestore offline persistence: Not supported by this browser.");
+                }
+            });
+    }
 }
 
 // Global convenience instances
-const auth = firebase.auth();
-const db = firebase.firestore();
+const auth = typeof firebase.auth === 'function' ? firebase.auth() : null;
+const db = typeof firebase.firestore === 'function' ? firebase.firestore() : null;
