@@ -97,11 +97,19 @@ function setApprovedCache(email) {
     } catch (e) {}
 }
 
-function hasFreshApprovalCache(email) {
+function hasApprovedCacheForEmail(email) {
     try {
         if (localStorage.getItem(AUTH_CACHE_APPROVED_KEY) !== 'true') return false;
         const cachedEmail = localStorage.getItem(AUTH_CACHE_EMAIL_KEY);
-        if (!cachedEmail || cachedEmail !== email) return false;
+        return Boolean(cachedEmail && cachedEmail === email);
+    } catch (e) {
+        return false;
+    }
+}
+
+function hasFreshApprovalCache(email) {
+    try {
+        if (!hasApprovedCacheForEmail(email)) return false;
         const ts = parseInt(localStorage.getItem(AUTH_CACHE_TS_KEY) || '0', 10);
         return Boolean(ts && (Date.now() - ts) < AUTH_REVALIDATE_TTL_MS);
     } catch (e) {
@@ -149,6 +157,7 @@ function redirectToAccessDenied(email) {
 
     let authVerifiedForUid = null;
     let hasResolvedInitialAuth = false;
+    let isVerifyingSession = false;
     let isRedirecting = false;
 
     async function verifyUserSession(user, forceServerCheck = false) {
@@ -178,34 +187,51 @@ function redirectToAccessDenied(email) {
             return;
         }
 
-        if (!forceServerCheck && authVerifiedForUid === user.uid && hasFreshApprovalCache(email)) {
+        if (!forceServerCheck && authVerifiedForUid === user.uid && hasApprovedCacheForEmail(email)) {
             removeCloak();
             return;
         }
 
-        const db = firebase.firestore();
-        const docRef = db.collection('approved_users').doc(email);
-
-        // Fast path: fresh cache for this exact email — uncloak immediately and revalidate in background
-        if (!forceServerCheck && hasFreshApprovalCache(email)) {
-            authVerifiedForUid = user.uid;
-            removeCloak();
-            docRef.get({ source: 'server' }).then((serverDoc) => {
-                if (serverDoc.exists) {
-                    setApprovedCache(email);
-                } else {
-                    authVerifiedForUid = null;
-                    clearApprovedCache();
-                    if (!isRedirecting) {
-                        isRedirecting = true;
-                        redirectToAccessDenied(user.email);
-                    }
-                }
-            }).catch(() => {});
+        if (typeof firebase.firestore !== 'function') {
+            if (hasApprovedCacheForEmail(email)) {
+                authVerifiedForUid = user.uid;
+                removeCloak();
+            } else if (!isRedirecting) {
+                isRedirecting = true;
+                redirectToLogin();
+            }
             return;
         }
 
+        isVerifyingSession = true;
         try {
+            const db = firebase.firestore();
+            const docRef = db.collection('approved_users').doc(email);
+
+            // Persistent fast path: keep signed-in approved users active across browser close/reopen
+            // until explicit sign-out or server-confirmed whitelist removal.
+            if (hasApprovedCacheForEmail(email)) {
+                authVerifiedForUid = user.uid;
+                removeCloak();
+                if (forceServerCheck || !hasFreshApprovalCache(email)) {
+                    docRef.get({ source: 'server' }).then((serverDoc) => {
+                        if (serverDoc.exists) {
+                            setApprovedCache(email);
+                        } else {
+                            authVerifiedForUid = null;
+                            clearApprovedCache();
+                            firebase.auth().signOut().catch(() => {}).finally(() => {
+                                if (!isRedirecting) {
+                                    isRedirecting = true;
+                                    redirectToAccessDenied(user.email);
+                                }
+                            });
+                        }
+                    }).catch(() => {});
+                }
+                return;
+            }
+
             if (!forceServerCheck) {
                 let cachedDoc = null;
                 try {
@@ -224,10 +250,12 @@ function redirectToAccessDenied(email) {
                         } else {
                             authVerifiedForUid = null;
                             clearApprovedCache();
-                            if (!isRedirecting) {
-                                isRedirecting = true;
-                                redirectToAccessDenied(user.email);
-                            }
+                            firebase.auth().signOut().catch(() => {}).finally(() => {
+                                if (!isRedirecting) {
+                                    isRedirecting = true;
+                                    redirectToAccessDenied(user.email);
+                                }
+                            });
                         }
                     }).catch(() => {});
                     return;
@@ -249,13 +277,15 @@ function redirectToAccessDenied(email) {
             }
         } catch (error) {
             console.error('Auth Shield verification error:', error);
-            if (!navigator.onLine && hasFreshApprovalCache(email)) {
+            if (hasApprovedCacheForEmail(email)) {
                 authVerifiedForUid = user.uid;
                 removeCloak();
             } else if (!isRedirecting) {
                 isRedirecting = true;
-                redirectToAccessDenied(user.email);
+                redirectToLogin();
             }
+        } finally {
+            isVerifyingSession = false;
         }
     }
 
@@ -293,13 +323,17 @@ function redirectToAccessDenied(email) {
             return;
         }
 
-        if (hasResolvedInitialAuth && (!currentUser || localStorage.getItem(AUTH_CACHE_APPROVED_KEY) !== 'true')) {
-            addCloak();
-            authVerifiedForUid = null;
-            clearApprovedCache();
-            if (!isRedirecting) {
-                isRedirecting = true;
-                redirectToLogin();
+        if (hasResolvedInitialAuth && !isVerifyingSession) {
+            if (!currentUser || localStorage.getItem(AUTH_CACHE_APPROVED_KEY) !== 'true') {
+                addCloak();
+                authVerifiedForUid = null;
+                clearApprovedCache();
+                if (!isRedirecting) {
+                    isRedirecting = true;
+                    redirectToLogin();
+                }
+            } else if (authVerifiedForUid === currentUser.uid) {
+                removeCloak();
             }
         }
     });
@@ -309,7 +343,7 @@ function redirectToAccessDenied(email) {
             removeCloak();
             return;
         }
-        if (!hasResolvedInitialAuth) return;
+        if (!hasResolvedInitialAuth || isVerifyingSession) return;
         const currentUser = firebase.auth().currentUser;
         if (!currentUser || localStorage.getItem(AUTH_CACHE_APPROVED_KEY) !== 'true') {
             addCloak();

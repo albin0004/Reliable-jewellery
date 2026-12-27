@@ -624,7 +624,8 @@ body:not(.edit-mode-enabled) .sheet-title-input {
   background-color: #10B981;
 }
 
-.sync-dot.saving {
+.sync-dot.saving,
+.sync-dot.connecting {
   background-color: #F59E0B;
 }
 
