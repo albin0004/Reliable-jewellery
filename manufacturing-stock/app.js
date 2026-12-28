@@ -620,13 +620,111 @@
     }
   }
 
-  function syncArchiveToFirebaseBestEffort() {
+  const syncedArchiveKeys = new Set();
+
+  function syncArchiveToFirebaseBestEffort(specificUpdates = null) {
     if (!firebaseDb || !isDatabaseLinked) return;
     try {
-      firebaseDb.ref('masterLedgerArchive').set(archiveState).catch((err) => {
-        console.warn('Remote archive sync skipped:', err?.message || err);
+      const updates = specificUpdates ? Object.assign({}, specificUpdates) : {};
+      if (!specificUpdates) {
+        (archiveState.deletedSheets || []).forEach((item) => {
+          if (!item || !item.archiveId) return;
+          const sig = `ds:${item.archiveId}:${item.restoredAt ? 'r' : 'd'}`;
+          if (!syncedArchiveKeys.has(sig)) {
+            updates[`masterLedgerArchive/deletedSheets/${item.archiveId}`] = item;
+            syncedArchiveKeys.add(sig);
+          }
+        });
+        (archiveState.deletedRows || []).forEach((item) => {
+          if (!item || !item.archiveId) return;
+          const sig = `dr:${item.archiveId}:${item.restoredAt ? 'r' : 'd'}`;
+          if (!syncedArchiveKeys.has(sig)) {
+            updates[`masterLedgerArchive/deletedRows/${item.archiveId}`] = item;
+            syncedArchiveKeys.add(sig);
+          }
+        });
+        (archiveState.sheetVersions || []).forEach((item) => {
+          if (!item || !item.id) return;
+          const sig = `sv:${item.id}`;
+          if (!syncedArchiveKeys.has(sig)) {
+            updates[`masterLedgerArchive/sheetVersions/${item.id}`] = item;
+            syncedArchiveKeys.add(sig);
+          }
+        });
+        (archiveState.auditLog || []).slice(-25).forEach((item) => {
+          if (!item || !item.id) return;
+          const sig = `au:${item.id}`;
+          if (!syncedArchiveKeys.has(sig)) {
+            updates[`masterLedgerArchive/auditLog/${item.id}`] = item;
+            syncedArchiveKeys.add(sig);
+          }
+        });
+      }
+      if (Object.keys(updates).length === 0) return;
+      firebaseDb.ref().update(updates).catch((err) => {
+        console.warn('Incremental archive sync skipped:', err?.message || err);
       });
     } catch (_) {}
+  }
+
+  function recordAndSyncSheetVersion(sheetId, isUnlinked, sheetObj, reason) {
+    if (!Core || !sheetObj) return;
+    const res = Core.recordSheetVersion(archiveState, {
+      sheetId,
+      isUnlinked,
+      sheet: sheetObj,
+      actor: getCurrentActor(),
+      reason
+    });
+    archiveState = res.archive;
+    saveLocalArchiveState();
+    syncArchiveToFirebaseBestEffort();
+  }
+
+  function restoreSheetFromVersion(versionId) {
+    if (!Core || !isDatabaseLinked) {
+      showToast('Connect to live database to restore a sheet version.', 'warn');
+      return;
+    }
+    const ver = (archiveState.sheetVersions || []).find(v => v.id === versionId);
+    if (!ver || !ver.snapshot) {
+      showToast('Version entry not found.', 'warn');
+      return;
+    }
+    const targetSheet = getSheetById(ver.sheetId);
+    if (!window.confirm(
+      `Restore "${ver.snapshot?.metadata?.name || ver.sheetId}" to v${ver.version} (${ver.rowCount} rows, saved ${new Date(ver.createdAt).toLocaleString()})? Current state will be archived as a new version first.`
+    )) {
+      return;
+    }
+    if (targetSheet) {
+      recordAndSyncSheetVersion(ver.sheetId, ver.isUnlinked, targetSheet, 'pre-version-restore');
+    }
+    const restoredCopy = JSON.parse(JSON.stringify(ver.snapshot));
+    restoredCopy.metadata = restoredCopy.metadata || {};
+    restoredCopy.metadata.updatedAt = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
+    const mapKey = ver.isUnlinked ? 'unlinkedSheets' : 'sheets';
+    const orderKey = ver.isUnlinked ? 'unlinkedSheetOrder' : 'sheetOrder';
+    if (!appState[mapKey]) appState[mapKey] = {};
+    appState[mapKey][ver.sheetId] = restoredCopy;
+    if (!appState[orderKey].includes(ver.sheetId)) {
+      appState[orderKey].push(ver.sheetId);
+    }
+    FirebaseSyncManager.atomicSheetRowsUpdate(ver.sheetId, restoredCopy.rows);
+    archiveState = Core.appendAuditEvent(archiveState, Core.createAuditEvent({
+      action: 'SHEET_VERSION_RESTORE',
+      actor: getCurrentActor(),
+      targetType: ver.isUnlinked ? 'unlinkedSheet' : 'linkedSheet',
+      targetId: ver.sheetId,
+      targetName: restoredCopy.metadata.name || ver.sheetId,
+      details: { versionId, version: ver.version }
+    }));
+    saveLocalArchiveState();
+    syncArchiveToFirebaseBestEffort();
+    activeTab = ver.sheetId;
+    renderApp();
+    renderRecoveryModalSections();
+    showToast(`Restored "${restoredCopy.metadata.name || ver.sheetId}" to v${ver.version}.`);
   }
 
   function updatePendingEditsUI() {
@@ -739,6 +837,42 @@
           row.appendChild(meta);
           row.appendChild(btn);
           dom.deletedTrashList.appendChild(row);
+        });
+      }
+    }
+
+    if (dom.sheetVersionsList) {
+      dom.sheetVersionsList.replaceChildren();
+      const versions = (archiveState.sheetVersions || []).slice(-15).reverse();
+      if (versions.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'recovery-empty-note';
+        empty.textContent = 'No sheet versions recorded yet.';
+        dom.sheetVersionsList.appendChild(empty);
+      } else {
+        versions.forEach((ver) => {
+          const row = document.createElement('div');
+          row.className = 'recovery-row';
+          const meta = document.createElement('div');
+          meta.className = 'recovery-row-meta';
+          const title = document.createElement('div');
+          title.className = 'recovery-row-title';
+          title.textContent = `${ver.snapshot?.metadata?.name || ver.sheetId} · v${ver.version} (${ver.rowCount} rows)`;
+          const sub = document.createElement('div');
+          sub.className = 'recovery-row-sub';
+          sub.textContent = `${new Date(ver.createdAt).toLocaleString()} · ${ver.reason} · ${ver.actor}`;
+          meta.appendChild(title);
+          meta.appendChild(sub);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-recovery-restore';
+          btn.textContent = 'Restore v' + ver.version;
+          btn.addEventListener('click', () => restoreSheetFromVersion(ver.id));
+
+          row.appendChild(meta);
+          row.appendChild(btn);
+          dom.sheetVersionsList.appendChild(row);
         });
       }
     }
@@ -980,6 +1114,7 @@
     retryPendingFlushBtn: document.getElementById('retryPendingFlushBtn'),
     recoverySnapshotsList: document.getElementById('recoverySnapshotsList'),
     deletedTrashList: document.getElementById('deletedTrashList'),
+    sheetVersionsList: document.getElementById('sheetVersionsList'),
     auditLogList: document.getElementById('auditLogList'),
     exportJsonBackupBtn: document.getElementById('exportJsonBackupBtn'),
     importJsonBackupInput: document.getElementById('importJsonBackupInput'),
@@ -1642,14 +1777,24 @@
       try {
         setSyncIndicator('saving');
         const sheetRef = firebaseDb.ref(rootPath);
+        let conflictInfo = null;
         const txnResult = await sheetRef.transaction((remoteSheet) => {
           if (!remoteSheet || typeof remoteSheet !== 'object') return undefined;
+          const remoteUpdatedAt = Number(remoteSheet.metadata?.updatedAt || 0);
+          if (remoteUpdatedAt > 0 && lastAppliedUpdatedAt > 0 && remoteUpdatedAt > lastAppliedUpdatedAt) {
+            conflictInfo = { remoteUpdatedAt, localUpdatedAt: lastAppliedUpdatedAt };
+            return undefined;
+          }
           const localSheet = getSheetById(sheetId);
           remoteSheet.rows = rows;
           remoteSheet.metadata = remoteSheet.metadata || (localSheet?.metadata ? Object.assign({}, localSheet.metadata) : {});
-          remoteSheet.metadata.updatedAt = Math.max(now, Number(remoteSheet.metadata.updatedAt || 0) + 1);
+          remoteSheet.metadata.updatedAt = Math.max(now, remoteUpdatedAt + 1);
           return remoteSheet;
         });
+        if (conflictInfo) {
+          showToast('Concurrent edit detected from another tab — reloaded latest sheet to prevent overwrite.', 'warn');
+          return false;
+        }
         if (!txnResult.committed) {
           showToast('Sheet changed or missing remotely — save aborted to prevent overwrite.', 'warn');
           return false;
@@ -1788,6 +1933,7 @@
 
       const now = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
       if (Core && deletedSheetSnapshot) {
+        recordAndSyncSheetVersion(sheetId, isUnlinked, deletedSheetSnapshot, 'pre-sheet-delete');
         archiveState = Core.softDeleteSheet(archiveState, {
           sheetId,
           isUnlinked,
@@ -1866,8 +2012,22 @@
 
       try {
         setSyncIndicator('saving');
+        recordAndSyncSheetVersion(sourceSheetId, isUnlinkedTab(sourceSheetId), sourceSheet, 'pre-transfer-source');
+        recordAndSyncSheetVersion(targetSheetId, isUnlinkedTab(targetSheetId), targetSheet, 'pre-transfer-target');
         await firebaseDb.ref().update(updates);
         lastAppliedUpdatedAt = now;
+        if (Core) {
+          archiveState = Core.appendAuditEvent(archiveState, Core.createAuditEvent({
+            action: 'ROWS_TRANSFER',
+            actor: getCurrentActor(),
+            targetType: 'sheet',
+            targetId: `${sourceSheetId}->${targetSheetId}`,
+            targetName: `${sourceSheet?.metadata?.name || sourceSheetId} -> ${targetSheet?.metadata?.name || targetSheetId}`,
+            timestamp: now
+          }));
+          saveLocalArchiveState();
+          syncArchiveToFirebaseBestEffort();
+        }
         if (isDatabaseLinked) setSyncIndicator('synced');
         return true;
       } catch (err) {
@@ -1924,6 +2084,16 @@
                 confirmationFlag,
                 isProduction: Core.isProductionHost()
               });
+              if (!allowDestructive && currentRemote) {
+                const occ = Core.checkConcurrency({
+                  expectedUpdatedAt: lastAppliedUpdatedAt,
+                  remoteState: currentRemote,
+                  clientId: instanceClientId
+                });
+                if (!occ.ok) {
+                  throw new Core.ConflictError('Another tab updated the database more recently. Refusing stale full overwrite.');
+                }
+              }
             }
           } catch (err) {
             guardError = err;
@@ -4017,6 +4187,7 @@
 
     const deletedRow = sheet.rows.find(r => r.id === rowId);
     if (Core && deletedRow) {
+      recordAndSyncSheetVersion(activeTab, true, sheet, `pre-delete-row-${serialNumber}`);
       archiveState = Core.softDeleteRows(archiveState, {
         sheetId: activeTab,
         sheetName: sheet.metadata?.name || activeTab,
@@ -4075,6 +4246,7 @@
     const count = targetSet.size;
     const deletedRows = sheet.rows.filter(r => targetSet.has(r.id));
     if (Core && deletedRows.length > 0) {
+      recordAndSyncSheetVersion(activeTab, true, sheet, `pre-bulk-delete-${count}-rows`);
       archiveState = Core.softDeleteRows(archiveState, {
         sheetId: activeTab,
         sheetName: sheet.metadata?.name || activeTab,
@@ -5636,7 +5808,22 @@
       }
     });
 
-    // Browser Network State Events
+    // Browser Network State & Unsaved-Edit Unload Guardrails
+    window.addEventListener('beforeunload', (e) => {
+      const pendingCount = (rowKeyedBuffer ? rowKeyedBuffer.size() : 0) +
+        Object.keys(FirebaseSyncManager.pendingUpdates || {}).length;
+      if (pendingCount > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (isDatabaseLinked && hasLoadedInitialSnapshot) {
+        void FirebaseSyncManager.flushPendingUpdates();
+      }
+    });
+
     window.addEventListener('online', () => {
       initFirebaseConnection();
     });

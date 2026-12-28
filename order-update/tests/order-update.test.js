@@ -532,6 +532,33 @@ test('Hardened manufacturing-stock passes all anti-wipe invariants and isolated 
   assert.equal(mfgHtml.includes('../order-update/persistence-core.js'), true, 'Must load shared persistence-core.js');
 });
 
+test('Both apps enforce incremental append-only archive sync, OCC, sheetVersions, and beforeunload guard', () => {
+  const orderApp = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const orderHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const mfgDir = path.join(__dirname, '..', '..', 'manufacturing-stock');
+  const mfgApp = fs.readFileSync(path.join(mfgDir, 'app.js'), 'utf8');
+  const mfgHtml = fs.readFileSync(path.join(mfgDir, 'index.html'), 'utf8');
+  const mfgRules = JSON.parse(fs.readFileSync(path.join(mfgDir, 'database.rules.json'), 'utf8'));
+
+  for (const [label, src, html] of [['order-update', orderApp, orderHtml], ['manufacturing-stock', mfgApp, mfgHtml]]) {
+    assert.equal(src.includes("ref('masterLedgerArchive').set("), false, `${label}: must not overwrite append-only archive`);
+    assert.equal(src.includes('masterLedgerArchive/sheetVersions/'), true, `${label}: must write version entries by unique key`);
+    assert.equal(src.includes('masterLedgerArchive/auditLog/'), true, `${label}: must write audit entries by unique key`);
+    assert.equal(src.includes('recordAndSyncSheetVersion('), true, `${label}: must record sheet versions before destructive ops`);
+    assert.equal(src.includes('restoreSheetFromVersion('), true, `${label}: must support restoring immutable sheet versions`);
+    assert.equal(src.includes('Core.checkConcurrency('), true, `${label}: must enforce OCC in atomicFullSync`);
+    assert.equal(src.includes("addEventListener('beforeunload'"), true, `${label}: must warn before closing with unsaved edits`);
+    assert.equal(src.includes("addEventListener('pagehide'"), true, `${label}: must flush edits on pagehide`);
+    assert.equal((src.match(/pre-transfer-source/g) || []).length, 1, `${label}: pre-transfer-source must appear only in atomicTransferRows`);
+    assert.equal(html.includes('id="sheetVersionsList"'), true, `${label}: must expose sheet versions UI`);
+  }
+
+  assert.equal(mfgRules.rules.masterLedgerV1['.read'], 'auth != null');
+  assert.equal(mfgRules.rules.masterLedgerV1['.write'], 'auth != null && newData.exists()');
+  assert.equal(mfgRules.rules.masterLedgerArchive.sheetVersions.$versionId['.write'], 'auth != null && !data.exists() && newData.exists()');
+  assert.equal(mfgRules.rules.masterLedgerArchive.auditLog.$eventId['.write'], 'auth != null && !data.exists() && newData.exists()');
+});
+
 test('Live manufacturing-stocks 80KB snapshot passes schema check via persistence-core', async () => {
   const scratchDir = path.join(
     'C:', 'Users', 'albin', '.gemini', 'antigravity', 'brain',
