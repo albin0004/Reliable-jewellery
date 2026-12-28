@@ -1,0 +1,156 @@
+{
+  "rules": {
+    "masterLedgerV1": {
+      ".read": "auth != null",
+      ".write": "auth != null && newData.exists()",
+      ".validate": "newData.hasChildren(['sheetOrder', 'sheets', 'updatedAt', 'lastModifiedBy']) && (newData.hasChild('unlinkedSheets') || newData.hasChild('unlinkedSheet')) && (!data.exists() || newData.child('updatedAt').val() >= data.child('updatedAt').val())",
+      "sheetOrder": {
+        "$index": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100"
+        }
+      },
+      "unlinkedSheetOrder": {
+        "$index": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100"
+        }
+      },
+      "sheets": {
+        "$sheetId": {
+          ".write": "auth != null",
+          ".validate": "newData.hasChildren(['metadata', 'rows'])",
+          "metadata": {
+            ".validate": "newData.hasChildren(['id', 'name', 'order', 'createdAt', 'updatedAt'])",
+            "id": { ".validate": "newData.isString() && newData.val() === $sheetId" },
+            "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80" },
+            "order": { ".validate": "newData.isNumber()" },
+            "createdAt": { ".validate": "newData.isNumber()" },
+            "updatedAt": { ".validate": "newData.isNumber() && (!data.exists() || newData.val() >= data.val())" },
+            "customColumns": {
+              "$colIndex": {
+                ".validate": "newData.hasChildren(['id', 'label'])",
+                "id": { ".validate": "newData.isString() && newData.val().matches(/^extraCol[1-4]$/)" },
+                "label": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60" },
+                "$other": { ".validate": false }
+              }
+            },
+            "columnOrder": {
+              "$colIndex": {
+                ".validate": "newData.isString() && newData.val().matches(/^(details|weight1|weight2|date|name|conNo|extraCol[1-4])$/)"
+              }
+            },
+            "columnLabels": {
+              "$colId": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60"
+              }
+            },
+            "$other": { ".validate": false }
+          },
+          "rows": {
+            "$rowIndex": {
+              ".validate": "newData.hasChildren(['id', 'details', 'weight1', 'weight2', 'date', 'name', 'conNo', 'color'])",
+              "id": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100" },
+              "details": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "weight1": { ".validate": "newData.isString() && newData.val().length <= 30 && (newData.val() == '' || newData.val().matches(/^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$/))" },
+              "weight2": { ".validate": "newData.isString() && newData.val().length <= 30 && (newData.val() == '' || newData.val().matches(/^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$/))" },
+              "date": { ".validate": "newData.isString() && newData.val().length <= 30" },
+              "name": { ".validate": "newData.isString() && newData.val().length <= 100" },
+              "conNo": { ".validate": "newData.isString() && newData.val().length <= 50" },
+              "extraCol1": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "extraCol2": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "extraCol3": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "extraCol4": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "color": { ".validate": "newData.isString() && newData.val().matches(/^(none|amber|emerald|rose|peach|magenta|lime)$/)" },
+              "$other": { ".validate": false }
+            }
+          },
+          "$other": { ".validate": false }
+        }
+      },
+      "unlinkedSheets": {
+        "$sheetId": {
+          ".write": "auth != null",
+          ".validate": "newData.hasChildren(['metadata', 'rows'])",
+          "metadata": {
+            ".validate": "newData.hasChildren(['id', 'name', 'order', 'createdAt', 'updatedAt'])",
+            "id": { ".validate": "newData.isString() && newData.val() === $sheetId" },
+            "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80" },
+            "order": { ".validate": "newData.isNumber()" },
+            "createdAt": { ".validate": "newData.isNumber()" },
+            "updatedAt": { ".validate": "newData.isNumber() && (!data.exists() || newData.val() >= data.val())" },
+            "customColumns": {
+              "$colIndex": {
+                ".validate": "newData.hasChildren(['id', 'label'])",
+                "id": { ".validate": "newData.isString() && newData.val().matches(/^extraCol[1-4]$/)" },
+                "label": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60" },
+                "$other": { ".validate": false }
+              }
+            },
+            "columnOrder": {
+              "$colIndex": {
+                ".validate": "newData.isString() && newData.val().matches(/^(details|weight1|weight2|date|name|conNo|extraCol[1-4])$/)"
+              }
+            },
+            "columnLabels": {
+              "$colId": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60"
+              }
+            },
+            "$other": { ".validate": false }
+          },
+          "rows": {
+            "$rowIndex": {
+              ".validate": "newData.hasChildren(['id', 'details', 'weight1', 'weight2', 'date', 'name', 'conNo', 'color'])",
+              "id": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100" },
+              "details": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "weight1": { ".validate": "newData.isString() && newData.val().length <= 30 && (newData.val() == '' || newData.val().matches(/^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$/))" },
+              "weight2": { ".validate": "newData.isString() && newData.val().length <= 30 && (newData.val() == '' || newData.val().matches(/^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$/))" },
+              "date": { ".validate": "newData.isString() && newData.val().length <= 30" },
+              "name": { ".validate": "newData.isString() && newData.val().length <= 100" },
+              "conNo": { ".validate": "newData.isString() && newData.val().length <= 50" },
+              "extraCol1": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "extraCol2": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "extraCol3": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "extraCol4": { ".validate": "newData.isString() && newData.val().length <= 500" },
+              "color": { ".validate": "newData.isString() && newData.val().matches(/^(none|amber|emerald|rose|peach|magenta|lime)$/)" },
+              "$other": { ".validate": false }
+            }
+          },
+          "$other": { ".validate": false }
+        }
+      },
+      "unlinkedSheet": {
+        ".validate": "newData.hasChildren(['metadata', 'rows'])"
+      },
+      "updatedAt": { ".validate": "newData.isNumber()" },
+      "lastModifiedBy": { ".validate": "newData.isString() && newData.val().length <= 100" },
+      "$other": { ".validate": false }
+    },
+    "masterLedgerArchive": {
+      ".read": "auth != null",
+      "deletedSheets": {
+        "$entryId": {
+          ".write": "auth != null && newData.exists()",
+          ".validate": "!data.exists() || newData.child('restoredAt').exists()"
+        }
+      },
+      "deletedRows": {
+        "$entryId": {
+          ".write": "auth != null && newData.exists()",
+          ".validate": "!data.exists() || newData.child('restoredAt').exists()"
+        }
+      },
+      "sheetVersions": {
+        "$versionId": {
+          ".write": "auth != null && !data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['id', 'sheetId', 'createdAt', 'actor', 'snapshot'])"
+        }
+      },
+      "auditLog": {
+        "$eventId": {
+          ".write": "auth != null && !data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['id', 'timestamp', 'action', 'actor'])"
+        }
+      }
+    }
+  }
+}

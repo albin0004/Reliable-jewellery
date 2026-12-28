@@ -619,9 +619,9 @@
     </div>
   </div>
 
-  <!-- 4. Live Firebase Database Status & Backup Modal (Zero manual config prompts) -->
+  <!-- 4. Live Firebase Database Status, Recovery Vault & Backup Modal (Zero manual config prompts) -->
   <div id="firebaseConfigModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="firebaseModalTitle">
-    <div class="modal-card">
+    <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <h3 id="firebaseModalTitle" class="modal-title">Live Firebase Realtime Database</h3>
         <button id="closeFirebaseModalBtn" type="button" class="icon-btn" aria-label="Close modal">
@@ -637,6 +637,10 @@
             <span class="sync-engine-label">Database Linkage:</span>
             <span id="modalSyncEngineBadge" class="status-pill-tag status-pill-disconnected">Live Database Disconnected</span>
           </div>
+          <div class="sync-engine-row">
+            <span class="sync-engine-label">Pending Unsaved Edits:</span>
+            <span id="modalPendingEditsCount" class="status-pill-tag">0</span>
+          </div>
         </div>
 
         <div class="backup-section">
@@ -647,12 +651,44 @@
             </button>
             <label class="toolbar-btn btn-subtle file-upload-label">
               <span>Restore JSON Backup</span>
-              <input id="importJsonBackupInput" type="file" accept=".json" class="hidden" />
+              <input id="importJsonBackupInput" type="file" accept=".json,application/json" class="hidden" />
             </label>
+            <button id="saveLocalVaultSnapshotBtn" type="button" class="toolbar-btn btn-subtle">
+              Save Recovery Snapshot
+            </button>
+          </div>
+        </div>
+
+        <div class="backup-section">
+          <div class="backup-section-title">Local Recovery Snapshots (SHA-256 Verified)</div>
+          <div id="recoverySnapshotsList" class="recovery-list">
+            <div class="recovery-empty-note">No local recovery snapshots yet.</div>
+          </div>
+        </div>
+
+        <div class="backup-section">
+          <div class="backup-section-title">Trash / Soft-Deleted Sheets &amp; Rows</div>
+          <div id="deletedTrashList" class="recovery-list">
+            <div class="recovery-empty-note">No soft-deleted sheets or rows.</div>
+          </div>
+        </div>
+
+        <div class="backup-section">
+          <div class="backup-section-title">Immutable Sheet Version History</div>
+          <div id="sheetVersionsList" class="recovery-list recovery-list-compact">
+            <div class="recovery-empty-note">No sheet versions recorded yet.</div>
+          </div>
+        </div>
+
+        <div class="backup-section">
+          <div class="backup-section-title">Recent Audit Log</div>
+          <div id="auditLogList" class="recovery-list recovery-list-compact">
+            <div class="recovery-empty-note">No audit events recorded yet.</div>
           </div>
         </div>
       </div>
       <div class="modal-footer">
+        <button id="retryPendingFlushBtn" type="button" class="toolbar-btn btn-subtle hidden">Retry Pending Save</button>
         <button id="closeFirebaseModalFooterBtn" type="button" class="toolbar-btn btn-subtle">Close</button>
       </div>
     </div>
@@ -666,6 +702,7 @@
 
   <!-- Application Scripts -->
   <script src="firebase-config.js"></script>
+  <script src="../order-update/persistence-core.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

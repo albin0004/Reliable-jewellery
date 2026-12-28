@@ -575,13 +575,422 @@
   let typingUndoResetTimer = null;
 
   // Firebase Realtime Database Runtime
+  const Core = window.OrderPersistenceCore || null;
   let firebaseAppInstance = null;
   let firebaseDb = null;
   let firebaseConnected = false;
   let hasLoadedInitialSnapshot = false;
+  let isEmptyDbBlocked = false;
+  let lastAppliedUpdatedAt = 0;
   let isApplyingRemoteUpdate = false;
   let connectGraceTimer = null;
   const instanceClientId = generateId('client');
+  const ARCHIVE_STORAGE_KEY = 'orderUpdateArchive_v1';
+  const recoveryVault = Core ? Core.createLocalRecoveryVault(window.localStorage) : null;
+  const rowKeyedBuffer = Core ? Core.createRowKeyedBuffer() : null;
+  let archiveState = loadLocalArchiveState();
+
+  function getCurrentActor() {
+    try {
+      const authUser = window.firebase && typeof window.firebase.auth === 'function'
+        ? window.firebase.auth().currentUser
+        : null;
+      if (authUser && authUser.email) return String(authUser.email).toLowerCase();
+      const cached = localStorage.getItem('rj_user_approved_email');
+      if (cached) return String(cached).toLowerCase();
+    } catch (_) {}
+    return instanceClientId;
+  }
+
+  function loadLocalArchiveState() {
+    if (!Core) return { deletedSheets: [], deletedRows: [], sheetVersions: [], auditLog: [] };
+    try {
+      const raw = localStorage.getItem(ARCHIVE_STORAGE_KEY);
+      if (raw) return Core.buildArchiveContainer(JSON.parse(raw));
+    } catch (_) {}
+    return Core.buildArchiveContainer(null);
+  }
+
+  function saveLocalArchiveState() {
+    try {
+      localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(archiveState));
+    } catch (err) {
+      console.warn('Archive local save warning (quota/storage):', err);
+    }
+  }
+
+  const syncedArchiveKeys = new Set();
+
+  function syncArchiveToFirebaseBestEffort(specificUpdates = null) {
+    if (!firebaseDb || !isDatabaseLinked) return;
+    try {
+      const updates = specificUpdates ? Object.assign({}, specificUpdates) : {};
+      if (!specificUpdates) {
+        (archiveState.deletedSheets || []).forEach((item) => {
+          if (!item || !item.archiveId) return;
+          const sig = `ds:${item.archiveId}:${item.restoredAt ? 'r' : 'd'}`;
+          if (!syncedArchiveKeys.has(sig)) {
+            updates[`masterLedgerArchive/deletedSheets/${item.archiveId}`] = item;
+            syncedArchiveKeys.add(sig);
+          }
+        });
+        (archiveState.deletedRows || []).forEach((item) => {
+          if (!item || !item.archiveId) return;
+          const sig = `dr:${item.archiveId}:${item.restoredAt ? 'r' : 'd'}`;
+          if (!syncedArchiveKeys.has(sig)) {
+            updates[`masterLedgerArchive/deletedRows/${item.archiveId}`] = item;
+            syncedArchiveKeys.add(sig);
+          }
+        });
+        (archiveState.sheetVersions || []).forEach((item) => {
+          if (!item || !item.id) return;
+          const sig = `sv:${item.id}`;
+          if (!syncedArchiveKeys.has(sig)) {
+            updates[`masterLedgerArchive/sheetVersions/${item.id}`] = item;
+            syncedArchiveKeys.add(sig);
+          }
+        });
+        (archiveState.auditLog || []).slice(-25).forEach((item) => {
+          if (!item || !item.id) return;
+          const sig = `au:${item.id}`;
+          if (!syncedArchiveKeys.has(sig)) {
+            updates[`masterLedgerArchive/auditLog/${item.id}`] = item;
+            syncedArchiveKeys.add(sig);
+          }
+        });
+      }
+      if (Object.keys(updates).length === 0) return;
+      firebaseDb.ref().update(updates).catch((err) => {
+        console.warn('Incremental archive sync skipped:', err?.message || err);
+      });
+    } catch (_) {}
+  }
+
+  function recordAndSyncSheetVersion(sheetId, isUnlinked, sheetObj, reason) {
+    if (!Core || !sheetObj) return;
+    const res = Core.recordSheetVersion(archiveState, {
+      sheetId,
+      isUnlinked,
+      sheet: sheetObj,
+      actor: getCurrentActor(),
+      reason
+    });
+    archiveState = res.archive;
+    saveLocalArchiveState();
+    syncArchiveToFirebaseBestEffort();
+  }
+
+  function restoreSheetFromVersion(versionId) {
+    if (!Core || !isDatabaseLinked) {
+      showToast('Connect to live database to restore a sheet version.', 'warn');
+      return;
+    }
+    const ver = (archiveState.sheetVersions || []).find(v => v.id === versionId);
+    if (!ver || !ver.snapshot) {
+      showToast('Version entry not found.', 'warn');
+      return;
+    }
+    const targetSheet = getSheetById(ver.sheetId);
+    if (!window.confirm(
+      `Restore "${ver.snapshot?.metadata?.name || ver.sheetId}" to v${ver.version} (${ver.rowCount} rows, saved ${new Date(ver.createdAt).toLocaleString()})? Current state will be archived as a new version first.`
+    )) {
+      return;
+    }
+    if (targetSheet) {
+      recordAndSyncSheetVersion(ver.sheetId, ver.isUnlinked, targetSheet, 'pre-version-restore');
+    }
+    const restoredCopy = JSON.parse(JSON.stringify(ver.snapshot));
+    restoredCopy.metadata = restoredCopy.metadata || {};
+    restoredCopy.metadata.updatedAt = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
+    const mapKey = ver.isUnlinked ? 'unlinkedSheets' : 'sheets';
+    const orderKey = ver.isUnlinked ? 'unlinkedSheetOrder' : 'sheetOrder';
+    if (!appState[mapKey]) appState[mapKey] = {};
+    appState[mapKey][ver.sheetId] = restoredCopy;
+    if (!appState[orderKey].includes(ver.sheetId)) {
+      appState[orderKey].push(ver.sheetId);
+    }
+    FirebaseSyncManager.atomicSheetRowsUpdate(ver.sheetId, restoredCopy.rows);
+    archiveState = Core.appendAuditEvent(archiveState, Core.createAuditEvent({
+      action: 'SHEET_VERSION_RESTORE',
+      actor: getCurrentActor(),
+      targetType: ver.isUnlinked ? 'unlinkedSheet' : 'linkedSheet',
+      targetId: ver.sheetId,
+      targetName: restoredCopy.metadata.name || ver.sheetId,
+      details: { versionId, version: ver.version }
+    }));
+    saveLocalArchiveState();
+    syncArchiveToFirebaseBestEffort();
+    activeTab = ver.sheetId;
+    renderApp();
+    renderRecoveryModalSections();
+    showToast(`Restored "${restoredCopy.metadata.name || ver.sheetId}" to v${ver.version}.`);
+  }
+
+  function updatePendingEditsUI() {
+    const count = rowKeyedBuffer ? rowKeyedBuffer.size() : 0;
+    if (dom.modalPendingEditsCount) {
+      dom.modalPendingEditsCount.textContent = String(count);
+      dom.modalPendingEditsCount.className = count > 0
+        ? 'status-pill-tag status-pill-disconnected'
+        : 'status-pill-tag status-pill-connected';
+    }
+    if (dom.retryPendingFlushBtn) {
+      dom.retryPendingFlushBtn.classList.toggle('hidden', count === 0);
+    }
+  }
+
+  function renderRecoveryModalSections() {
+    updatePendingEditsUI();
+
+    if (dom.recoverySnapshotsList && recoveryVault) {
+      dom.recoverySnapshotsList.replaceChildren();
+      const snaps = recoveryVault.listSnapshots();
+      if (snaps.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'recovery-empty-note';
+        empty.textContent = 'No local recovery snapshots saved yet.';
+        dom.recoverySnapshotsList.appendChild(empty);
+      } else {
+        snaps.forEach((snap) => {
+          const row = document.createElement('div');
+          row.className = 'recovery-row';
+          const meta = document.createElement('div');
+          meta.className = 'recovery-row-meta';
+          const title = document.createElement('div');
+          title.className = 'recovery-row-title';
+          title.textContent = `${snap.reason} (${snap.summary.totalSheetCount} sheets, ${snap.summary.nonEmptyRows} non-empty rows)`;
+          const sub = document.createElement('div');
+          sub.className = 'recovery-row-sub';
+          sub.textContent = `${new Date(snap.timestamp).toLocaleString()} · sha256:${snap.checksum.slice(0, 8)}`;
+          meta.appendChild(title);
+          meta.appendChild(sub);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-recovery-restore';
+          btn.textContent = 'Restore';
+          btn.addEventListener('click', () => restoreFromVaultSnapshot(snap.id));
+
+          row.appendChild(meta);
+          row.appendChild(btn);
+          dom.recoverySnapshotsList.appendChild(row);
+        });
+      }
+    }
+
+    if (dom.deletedTrashList && Core) {
+      dom.deletedTrashList.replaceChildren();
+      const delSheets = (archiveState.deletedSheets || []).filter(s => !s.restoredAt).slice().reverse();
+      const delRows = (archiveState.deletedRows || []).filter(r => !r.restoredAt).slice().reverse();
+      if (delSheets.length === 0 && delRows.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'recovery-empty-note';
+        empty.textContent = 'No soft-deleted sheets or rows in trash.';
+        dom.deletedTrashList.appendChild(empty);
+      } else {
+        delSheets.forEach((entry) => {
+          const row = document.createElement('div');
+          row.className = 'recovery-row';
+          const meta = document.createElement('div');
+          meta.className = 'recovery-row-meta';
+          const title = document.createElement('div');
+          title.className = 'recovery-row-title';
+          title.textContent = `Sheet: ${entry.sheetName} (${entry.rowCount} rows)`;
+          const sub = document.createElement('div');
+          sub.className = 'recovery-row-sub';
+          sub.textContent = `Deleted ${new Date(entry.deletedAt).toLocaleString()} by ${entry.deletedBy}`;
+          meta.appendChild(title);
+          meta.appendChild(sub);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-recovery-restore';
+          btn.textContent = 'Restore Sheet';
+          btn.addEventListener('click', () => restoreSoftDeletedSheet(entry.archiveId));
+
+          row.appendChild(meta);
+          row.appendChild(btn);
+          dom.deletedTrashList.appendChild(row);
+        });
+
+        delRows.forEach((entry) => {
+          const row = document.createElement('div');
+          row.className = 'recovery-row';
+          const meta = document.createElement('div');
+          meta.className = 'recovery-row-meta';
+          const title = document.createElement('div');
+          title.className = 'recovery-row-title';
+          title.textContent = `${entry.rowCount} Row(s) from ${entry.sheetName}`;
+          const sub = document.createElement('div');
+          sub.className = 'recovery-row-sub';
+          sub.textContent = `Deleted ${new Date(entry.deletedAt).toLocaleString()} by ${entry.deletedBy}`;
+          meta.appendChild(title);
+          meta.appendChild(sub);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-recovery-restore';
+          btn.textContent = 'Restore Rows';
+          btn.addEventListener('click', () => restoreSoftDeletedRows(entry.archiveId));
+
+          row.appendChild(meta);
+          row.appendChild(btn);
+          dom.deletedTrashList.appendChild(row);
+        });
+      }
+    }
+
+    if (dom.sheetVersionsList) {
+      dom.sheetVersionsList.replaceChildren();
+      const versions = (archiveState.sheetVersions || []).slice(-15).reverse();
+      if (versions.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'recovery-empty-note';
+        empty.textContent = 'No sheet versions recorded yet.';
+        dom.sheetVersionsList.appendChild(empty);
+      } else {
+        versions.forEach((ver) => {
+          const row = document.createElement('div');
+          row.className = 'recovery-row';
+          const meta = document.createElement('div');
+          meta.className = 'recovery-row-meta';
+          const title = document.createElement('div');
+          title.className = 'recovery-row-title';
+          title.textContent = `${ver.snapshot?.metadata?.name || ver.sheetId} · v${ver.version} (${ver.rowCount} rows)`;
+          const sub = document.createElement('div');
+          sub.className = 'recovery-row-sub';
+          sub.textContent = `${new Date(ver.createdAt).toLocaleString()} · ${ver.reason} · ${ver.actor}`;
+          meta.appendChild(title);
+          meta.appendChild(sub);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-recovery-restore';
+          btn.textContent = 'Restore v' + ver.version;
+          btn.addEventListener('click', () => restoreSheetFromVersion(ver.id));
+
+          row.appendChild(meta);
+          row.appendChild(btn);
+          dom.sheetVersionsList.appendChild(row);
+        });
+      }
+    }
+
+    if (dom.auditLogList) {
+      dom.auditLogList.replaceChildren();
+      const events = (archiveState.auditLog || []).slice(-20).reverse();
+      if (events.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'recovery-empty-note';
+        empty.textContent = 'No audit events recorded yet.';
+        dom.auditLogList.appendChild(empty);
+      } else {
+        events.forEach((ev) => {
+          const row = document.createElement('div');
+          row.className = 'recovery-row';
+          const meta = document.createElement('div');
+          meta.className = 'recovery-row-meta';
+          const title = document.createElement('div');
+          title.className = 'recovery-row-title';
+          title.textContent = `${ev.action} — ${ev.targetName || ev.targetId}`;
+          const sub = document.createElement('div');
+          sub.className = 'recovery-row-sub';
+          sub.textContent = `${new Date(ev.timestamp).toLocaleString()} · ${ev.actor}`;
+          meta.appendChild(title);
+          meta.appendChild(sub);
+          row.appendChild(meta);
+          dom.auditLogList.appendChild(row);
+        });
+      }
+    }
+  }
+
+  async function restoreFromVaultSnapshot(snapshotId) {
+    if (!recoveryVault || !Core) return;
+    if (!isDatabaseLinked && !isEmptyDbBlocked) {
+      showToast('Connect to live database before restoring snapshot.', 'warn');
+      return;
+    }
+    try {
+      const { data, entry } = await recoveryVault.loadAndVerifySnapshot(snapshotId);
+      const proceed = window.confirm(
+        `Restore verified snapshot from ${new Date(entry.timestamp).toLocaleString()} (${entry.summary.totalSheetCount} sheets, ${entry.summary.nonEmptyRows} non-empty rows)? A safety backup of the current state will be saved first.`
+      );
+      if (!proceed) return;
+
+      await recoveryVault.saveSnapshot(appState, 'pre-vault-restore', getCurrentActor());
+      appState = normalizeAppState(data);
+      const ok = await FirebaseSyncManager.atomicFullSync(appState, {
+        allowDestructiveReset: true,
+        confirmationFlag: Core.DESTRUCTIVE_RESET_FLAG,
+        reason: `vault-restore:${snapshotId}`
+      });
+      if (ok) {
+        isEmptyDbBlocked = false;
+        hasLoadedInitialSnapshot = true;
+        setDatabaseLinkageState(true);
+        archiveState = Core.appendAuditEvent(archiveState, Core.createAuditEvent({
+          action: 'SNAPSHOT_RESTORE',
+          actor: getCurrentActor(),
+          targetType: 'workbook',
+          targetId: 'masterLedgerV1',
+          targetName: entry.reason,
+          details: { snapshotId, checksum: entry.checksum }
+        }));
+        saveLocalArchiveState();
+        syncArchiveToFirebaseBestEffort();
+        renderApp();
+        renderRecoveryModalSections();
+        showToast('Restored verified recovery snapshot.');
+      }
+    } catch (err) {
+      showToast(err?.message || 'Snapshot verification failed.', 'warn');
+    }
+  }
+
+  function restoreSoftDeletedSheet(archiveId) {
+    if (!Core || !isDatabaseLinked) {
+      showToast('Connect to live database to restore deleted sheet.', 'warn');
+      return;
+    }
+    try {
+      const res = Core.restoreDeletedSheet(appState, archiveState, archiveId, { actor: getCurrentActor() });
+      appState = normalizeAppState(res.state);
+      archiveState = res.archive;
+      saveLocalArchiveState();
+      syncArchiveToFirebaseBestEffort();
+      FirebaseSyncManager.atomicFullSync(appState, { reason: `restore-sheet:${res.restoredSheetId}` });
+      activeTab = res.restoredSheetId;
+      renderApp();
+      renderRecoveryModalSections();
+      showToast(`Restored sheet "${getSheetById(res.restoredSheetId)?.metadata?.name || 'Sheet'}".`);
+    } catch (err) {
+      showToast(err?.message || 'Could not restore sheet.', 'warn');
+    }
+  }
+
+  function restoreSoftDeletedRows(archiveId) {
+    if (!Core || !isDatabaseLinked) {
+      showToast('Connect to live database to restore deleted rows.', 'warn');
+      return;
+    }
+    try {
+      const res = Core.restoreDeletedRows(appState, archiveState, archiveId, { actor: getCurrentActor() });
+      appState = normalizeAppState(res.state);
+      archiveState = res.archive;
+      saveLocalArchiveState();
+      syncArchiveToFirebaseBestEffort();
+      const entry = archiveState.deletedRows.find(d => d.archiveId === archiveId);
+      if (entry && getSheetById(entry.sheetId)) {
+        FirebaseSyncManager.atomicSheetRowsUpdate(entry.sheetId, getSheetById(entry.sheetId).rows);
+      }
+      renderApp();
+      renderRecoveryModalSections();
+      showToast(`Restored ${res.restoredCount} deleted row(s).`);
+    } catch (err) {
+      showToast(err?.message || 'Could not restore rows.', 'warn');
+    }
+  }
 
   // Debounced Column AutoFit Timer
   let debouncedAutofitTimer = null;
@@ -701,6 +1110,13 @@
     closeFirebaseModalBtn: document.getElementById('closeFirebaseModalBtn'),
     closeFirebaseModalFooterBtn: document.getElementById('closeFirebaseModalFooterBtn'),
     modalSyncEngineBadge: document.getElementById('modalSyncEngineBadge'),
+    modalPendingEditsCount: document.getElementById('modalPendingEditsCount'),
+    saveLocalVaultSnapshotBtn: document.getElementById('saveLocalVaultSnapshotBtn'),
+    retryPendingFlushBtn: document.getElementById('retryPendingFlushBtn'),
+    recoverySnapshotsList: document.getElementById('recoverySnapshotsList'),
+    deletedTrashList: document.getElementById('deletedTrashList'),
+    sheetVersionsList: document.getElementById('sheetVersionsList'),
+    auditLogList: document.getElementById('auditLogList'),
     exportJsonBackupBtn: document.getElementById('exportJsonBackupBtn'),
     importJsonBackupInput: document.getElementById('importJsonBackupInput'),
 
@@ -941,6 +1357,9 @@
     } else if (status === 'connecting') {
       dom.syncStatusText.textContent = 'Connecting...';
       dom.sidebarSyncLabel.textContent = 'Connecting...';
+    } else if (status === 'loading') {
+      dom.syncStatusText.textContent = 'Loading Sheets...';
+      dom.sidebarSyncLabel.textContent = 'Loading Sheets...';
     } else if (status === 'synced') {
       dom.syncStatusText.textContent = 'Live DB Connected';
       dom.sidebarSyncLabel.textContent = 'Live DB Connected';
@@ -1048,6 +1467,29 @@
 
   function setDatabaseLinkageState(connected, reason = '') {
     const wasLinked = isDatabaseLinked;
+
+    // CRITICAL GUARDRAIL: Never unlock editing before the live initial snapshot is loaded!
+    if (connected && (!hasLoadedInitialSnapshot || isEmptyDbBlocked)) {
+      isDatabaseLinked = false;
+      firebaseConnected = true;
+      document.body.classList.add('db-disconnected');
+      if (isEmptyDbBlocked) {
+        if (dom.dbConnectionBanner) {
+          dom.dbConnectionBanner.classList.remove('hidden');
+          const headline = dom.dbConnectionBanner.querySelector('.db-banner-headline');
+          if (headline) {
+            headline.textContent = 'Database node is empty — automatic overwrite blocked to protect your data. Restore from a JSON/local backup or verify Firebase.';
+          }
+        }
+        setSyncIndicator('offline', 'DB Empty (Protected)');
+      } else {
+        if (dom.dbConnectionBanner) dom.dbConnectionBanner.classList.add('hidden');
+        setSyncIndicator('loading');
+      }
+      disableDataEntry();
+      return;
+    }
+
     isDatabaseLinked = connected;
     firebaseConnected = connected;
 
@@ -1057,7 +1499,13 @@
         connectGraceTimer = null;
       }
       document.body.classList.remove('db-disconnected');
-      if (dom.dbConnectionBanner) dom.dbConnectionBanner.classList.add('hidden');
+      if (dom.dbConnectionBanner) {
+        dom.dbConnectionBanner.classList.add('hidden');
+        const headline = dom.dbConnectionBanner.querySelector('.db-banner-headline');
+        if (headline) {
+          headline.textContent = 'Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.';
+        }
+      }
       setSyncIndicator('synced');
       if (dom.modalSyncEngineBadge) {
         dom.modalSyncEngineBadge.textContent = 'Live Database Connected';
@@ -1067,12 +1515,12 @@
       if (!wasLinked) {
         showToast('Connected to Live Database');
       }
-    } else if (reason === 'connecting' && navigator.onLine !== false) {
+    } else if ((reason === 'connecting' || reason === 'loading') && navigator.onLine !== false) {
       document.body.classList.remove('db-disconnected');
       if (dom.dbConnectionBanner) dom.dbConnectionBanner.classList.add('hidden');
-      setSyncIndicator('connecting');
+      setSyncIndicator(reason);
       if (dom.modalSyncEngineBadge) {
-        dom.modalSyncEngineBadge.textContent = 'Connecting to Live Database...';
+        dom.modalSyncEngineBadge.textContent = reason === 'loading' ? 'Loading Live Sheets...' : 'Connecting to Live Database...';
         dom.modalSyncEngineBadge.className = 'status-pill-tag status-pill-disconnected';
       }
       disableDataEntry();
@@ -1085,11 +1533,15 @@
       if (dom.dbConnectionBanner) dom.dbConnectionBanner.classList.remove('hidden');
       setSyncIndicator('offline', 'Disconnected (Locked)');
       if (dom.modalSyncEngineBadge) {
-        dom.modalSyncEngineBadge.textContent = 'Live Database Disconnected';
+        dom.modalSyncEngineBadge.textContent = reason === 'permission-denied'
+          ? 'Auth / Permission Denied'
+          : 'Live Database Disconnected';
         dom.modalSyncEngineBadge.className = 'status-pill-tag status-pill-disconnected';
       }
       disableDataEntry();
-      if (reason === 'connection-lost' || reason === 'offline') {
+      if (reason === 'permission-denied') {
+        showToast('Database permission denied (session expired or unauthorized). Check sign-in and Firebase rules.', 'warn');
+      } else if (reason === 'connection-lost' || reason === 'offline') {
         showToast('Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.', 'warn');
       }
     }
@@ -1143,15 +1595,20 @@
   }
 
   /**
-   * Firebase Sync Engine:
-   * Manages single clean root listener, debounced keystroke writes (200ms),
-   * and single atomic multi-path update() requests exclusively to the live database.
+   * Hardened Firebase Sync Engine:
+   * - Single clean root listener (never unlocks until initial snapshot loaded)
+   * - Row-ID keyed debounced edits (200ms) flushed via RTDB .transaction()
+   *   so concurrent reorders/inserts/deletes cannot corrupt the wrong row
+   * - Targeted multi-path updates for create/rename/transfer (never full-DB .set())
+   * - Preserves unsaved edits in buffer on network/permission failure for retry
+   * - Saves verified SHA-256 recovery snapshots & soft-deletes/audit entries
    */
   const FirebaseSyncManager = {
     activeListeners: [],
     pendingUpdates: {},
     debounceTimer: null,
     debounceMs: 200,
+    isFlushing: false,
 
     attachListener(ref, event, callback, cancelCallback) {
       if (typeof cancelCallback === 'function') {
@@ -1176,10 +1633,33 @@
     },
 
     queueKeystrokeUpdate(path, value) {
-      if (!isDatabaseLinked) return;
+      if (!isDatabaseLinked || !hasLoadedInitialSnapshot) return;
       this.pendingUpdates[path] = value;
       clearTimeout(this.debounceTimer);
       setSyncIndicator('saving');
+      updatePendingEditsUI();
+
+      this.debounceTimer = setTimeout(() => {
+        this.flushPendingUpdates();
+      }, this.debounceMs);
+    },
+
+    queueCellEdit(sheetId, rowId, field, value, updatedAt = Date.now()) {
+      if (!isDatabaseLinked || !hasLoadedInitialSnapshot) return;
+      const unlinked = isUnlinkedTab(sheetId);
+      if (rowKeyedBuffer) {
+        rowKeyedBuffer.setCell(sheetId, unlinked, rowId, field, value, updatedAt);
+      } else {
+        const sheet = getSheetById(sheetId);
+        const rowIndex = sheet?.rows?.findIndex(r => r.id === rowId) ?? -1;
+        if (rowIndex >= 0) {
+          this.queueKeystrokeUpdate(`${getSheetDbRootPath(sheetId)}/rows/${rowIndex}/${field}`, value);
+          return;
+        }
+      }
+      clearTimeout(this.debounceTimer);
+      setSyncIndicator('saving');
+      updatePendingEditsUI();
 
       this.debounceTimer = setTimeout(() => {
         this.flushPendingUpdates();
@@ -1190,63 +1670,201 @@
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
 
-      if (!firebaseDb || isApplyingRemoteUpdate || !isDatabaseLinked) {
-        this.pendingUpdates = {};
+      if (this.isFlushing || !firebaseDb || isApplyingRemoteUpdate || !isDatabaseLinked || !hasLoadedInitialSnapshot) {
+        return;
+      }
+      this.isFlushing = true;
+
+      const bufferedEntries = rowKeyedBuffer ? rowKeyedBuffer.entries() : [];
+      const legacyKeys = Object.keys(this.pendingUpdates);
+      if (bufferedEntries.length === 0 && legacyKeys.length === 0) {
+        this.isFlushing = false;
         return;
       }
 
-      const keys = Object.keys(this.pendingUpdates);
-      if (keys.length === 0) return;
-
-      const updates = Object.assign({}, this.pendingUpdates);
+      const legacySnapshot = Object.assign({}, this.pendingUpdates);
       this.pendingUpdates = {};
-
-      const now = Date.now();
-      updates['masterLedgerV1/updatedAt'] = now;
-      updates['masterLedgerV1/lastModifiedBy'] = instanceClientId;
+      if (rowKeyedBuffer) rowKeyedBuffer.clearAll();
+      updatePendingEditsUI();
 
       try {
-        await firebaseDb.ref().update(updates);
+        const now = Date.now();
+        // 1. Apply row-ID keyed edits atomically via per-sheet RTDB transactions
+        const sheetGroups = new Map();
+        bufferedEntries.forEach((entry) => {
+          if (entry.type !== 'cell') return;
+          if (!sheetGroups.has(entry.sheetId)) {
+            sheetGroups.set(entry.sheetId, { isUnlinked: entry.isUnlinked, entries: [] });
+          }
+          sheetGroups.get(entry.sheetId).entries.push(entry);
+        });
+
+        for (const [sheetId, group] of sheetGroups.entries()) {
+          const sheetPath = group.isUnlinked
+            ? `masterLedgerV1/unlinkedSheets/${sheetId}`
+            : `masterLedgerV1/sheets/${sheetId}`;
+          const sheetRef = firebaseDb.ref(sheetPath);
+          const txnResult = await sheetRef.transaction((remoteSheet) => {
+            if (!remoteSheet || typeof remoteSheet !== 'object') return undefined;
+            const rowsArr = Array.isArray(remoteSheet.rows)
+              ? remoteSheet.rows.slice()
+              : (remoteSheet.rows && typeof remoteSheet.rows === 'object' ? Object.values(remoteSheet.rows) : []);
+            const idToIdx = new Map();
+            rowsArr.forEach((r, idx) => {
+              if (r && r.id) idToIdx.set(r.id, idx);
+            });
+            let changed = false;
+            group.entries.forEach((e) => {
+              const idx = idToIdx.get(e.rowId);
+              if (idx !== undefined) {
+                rowsArr[idx] = Object.assign({}, rowsArr[idx], { [e.field]: e.value });
+                changed = true;
+              }
+            });
+            if (!changed) return remoteSheet;
+            remoteSheet.rows = rowsArr;
+            remoteSheet.metadata = remoteSheet.metadata || {};
+            remoteSheet.metadata.updatedAt = Math.max(now, Number(remoteSheet.metadata.updatedAt || 0) + 1);
+            return remoteSheet;
+          });
+
+          if (!txnResult.committed) {
+            throw new Error(`Atomic row save aborted for sheet ${sheetId}`);
+          }
+        }
+
+        // 2. Flush any metadata/label path updates
+        const metaUpdates = Object.assign({}, legacySnapshot);
+        const touchTs = Math.max(now, lastAppliedUpdatedAt + 1);
+        metaUpdates['masterLedgerV1/updatedAt'] = touchTs;
+        metaUpdates['masterLedgerV1/lastModifiedBy'] = instanceClientId;
+        await firebaseDb.ref().update(metaUpdates);
+        lastAppliedUpdatedAt = touchTs;
+
         if (isDatabaseLinked) setSyncIndicator('synced');
+        updatePendingEditsUI();
       } catch (err) {
-        setDatabaseLinkageState(false, 'write-failure');
+        // ZERO SILENT DATA LOSS: Restore unsaved edits back to the buffer so user can retry!
+        if (rowKeyedBuffer) rowKeyedBuffer.restoreEntries(bufferedEntries);
+        this.pendingUpdates = Object.assign({}, legacySnapshot, this.pendingUpdates);
+        updatePendingEditsUI();
+        console.error('Save flush failed (edits preserved for retry):', err);
+        const isPerm = err && (err.code === 'PERMISSION_DENIED' || /permission/i.test(String(err.message || '')));
+        showToast(
+          isPerm
+            ? 'Save denied: session expired or unauthorized. Edits kept safely in memory.'
+            : 'Save failed — edits preserved for retry. Check connection.',
+          'warn'
+        );
+        setDatabaseLinkageState(false, isPerm ? 'permission-denied' : 'write-failure');
+      } finally {
+        this.isFlushing = false;
       }
     },
 
     async atomicSheetRowsUpdate(sheetId, rows) {
-      if (!isDatabaseLinked || !firebaseDb || isApplyingRemoteUpdate) {
-        showToast('Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.', 'warn');
-        return;
+      if (!isDatabaseLinked || !hasLoadedInitialSnapshot || !firebaseDb || isApplyingRemoteUpdate) {
+        showToast('Database not linked or still loading. Data entry is locked to protect your sheets.', 'warn');
+        return false;
       }
       await this.flushPendingUpdates();
 
       const rootPath = getSheetDbRootPath(sheetId);
-      const now = Date.now();
+      const now = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
 
+      try {
+        setSyncIndicator('saving');
+        const sheetRef = firebaseDb.ref(rootPath);
+        let conflictInfo = null;
+        const txnResult = await sheetRef.transaction((remoteSheet) => {
+          if (!remoteSheet || typeof remoteSheet !== 'object') return undefined;
+          const remoteUpdatedAt = Number(remoteSheet.metadata?.updatedAt || 0);
+          if (remoteUpdatedAt > 0 && lastAppliedUpdatedAt > 0 && remoteUpdatedAt > lastAppliedUpdatedAt) {
+            conflictInfo = { remoteUpdatedAt, localUpdatedAt: lastAppliedUpdatedAt };
+            return undefined;
+          }
+          const localSheet = getSheetById(sheetId);
+          remoteSheet.rows = rows;
+          remoteSheet.metadata = remoteSheet.metadata || (localSheet?.metadata ? Object.assign({}, localSheet.metadata) : {});
+          remoteSheet.metadata.updatedAt = Math.max(now, remoteUpdatedAt + 1);
+          return remoteSheet;
+        });
+        if (conflictInfo) {
+          showToast('Concurrent edit detected from another tab — reloaded latest sheet to prevent overwrite.', 'warn');
+          return false;
+        }
+        if (!txnResult.committed) {
+          showToast('Sheet changed or missing remotely — save aborted to prevent overwrite.', 'warn');
+          return false;
+        }
+        await firebaseDb.ref().update({
+          'masterLedgerV1/updatedAt': now,
+          'masterLedgerV1/lastModifiedBy': instanceClientId
+        });
+        lastAppliedUpdatedAt = now;
+        if (isDatabaseLinked) setSyncIndicator('synced');
+        return true;
+      } catch (err) {
+        console.error('atomicSheetRowsUpdate failed:', err);
+        const isPerm = err && /permission/i.test(String(err.message || err.code || ''));
+        setDatabaseLinkageState(false, isPerm ? 'permission-denied' : 'write-failure');
+        return false;
+      }
+    },
+
+    async atomicCreateSheet(sheetId, sheetObj, isUnlinked = false) {
+      if (!isDatabaseLinked || !hasLoadedInitialSnapshot || !firebaseDb || isApplyingRemoteUpdate) {
+        showToast('Database not linked or still loading. Cannot create sheet yet.', 'warn');
+        return false;
+      }
+      await this.flushPendingUpdates();
+
+      const now = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
+      const mapKey = isUnlinked ? 'unlinkedSheets' : 'sheets';
+      const orderKey = isUnlinked ? 'unlinkedSheetOrder' : 'sheetOrder';
       const updates = {};
-      updates[`${rootPath}/rows`] = rows;
-      updates[`${rootPath}/metadata/updatedAt`] = now;
+      updates[`masterLedgerV1/${mapKey}/${sheetId}`] = sheetObj;
+      updates[`masterLedgerV1/${orderKey}`] = isUnlinked ? appState.unlinkedSheetOrder : appState.sheetOrder;
       updates['masterLedgerV1/updatedAt'] = now;
       updates['masterLedgerV1/lastModifiedBy'] = instanceClientId;
 
       try {
         setSyncIndicator('saving');
         await firebaseDb.ref().update(updates);
+        lastAppliedUpdatedAt = now;
+        if (Core) {
+          archiveState = Core.appendAuditEvent(archiveState, Core.createAuditEvent({
+            action: 'SHEET_CREATE',
+            actor: getCurrentActor(),
+            targetType: isUnlinked ? 'unlinkedSheet' : 'linkedSheet',
+            targetId: sheetId,
+            targetName: sheetObj?.metadata?.name || sheetId,
+            timestamp: now
+          }));
+          saveLocalArchiveState();
+          syncArchiveToFirebaseBestEffort();
+        }
+        if (recoveryVault) {
+          recoveryVault.saveSnapshot(appState, `create:${sheetObj?.metadata?.name || sheetId}`, getCurrentActor()).catch(() => {});
+        }
         if (isDatabaseLinked) setSyncIndicator('synced');
+        return true;
       } catch (err) {
-        setDatabaseLinkageState(false, 'write-failure');
+        console.error('atomicCreateSheet failed:', err);
+        setDatabaseLinkageState(false, /permission/i.test(String(err?.message || '')) ? 'permission-denied' : 'write-failure');
+        return false;
       }
     },
 
     async atomicSheetRenameUpdate(sheetId, newName) {
-      if (!isDatabaseLinked || !firebaseDb || isApplyingRemoteUpdate) {
-        showToast('Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.', 'warn');
-        return;
+      if (!isDatabaseLinked || !hasLoadedInitialSnapshot || !firebaseDb || isApplyingRemoteUpdate) {
+        showToast('Database not linked or still loading. Data entry is disabled.', 'warn');
+        return false;
       }
       await this.flushPendingUpdates();
 
       const rootPath = getSheetDbRootPath(sheetId);
-      const now = Date.now();
+      const now = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
       const updates = {};
       updates[`${rootPath}/metadata/name`] = newName;
       updates[`${rootPath}/metadata/updatedAt`] = now;
@@ -1256,21 +1874,24 @@
       try {
         setSyncIndicator('saving');
         await firebaseDb.ref().update(updates);
+        lastAppliedUpdatedAt = now;
         if (isDatabaseLinked) setSyncIndicator('synced');
+        return true;
       } catch (err) {
         setDatabaseLinkageState(false, 'write-failure');
+        return false;
       }
     },
 
     async atomicSheetColumnsUpdate(sheetId, customColumns, rows, columnOrder, columnLabels) {
-      if (!isDatabaseLinked || !firebaseDb || isApplyingRemoteUpdate) {
-        showToast('Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.', 'warn');
-        return;
+      if (!isDatabaseLinked || !hasLoadedInitialSnapshot || !firebaseDb || isApplyingRemoteUpdate) {
+        showToast('Database not linked or still loading. Data entry is disabled.', 'warn');
+        return false;
       }
       await this.flushPendingUpdates();
 
       const rootPath = getSheetDbRootPath(sheetId);
-      const now = Date.now();
+      const now = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
 
       const updates = {};
       updates[`${rootPath}/metadata/customColumns`] =
@@ -1292,20 +1913,41 @@
       try {
         setSyncIndicator('saving');
         await firebaseDb.ref().update(updates);
+        lastAppliedUpdatedAt = now;
         if (isDatabaseLinked) setSyncIndicator('synced');
+        return true;
       } catch (err) {
         setDatabaseLinkageState(false, 'write-failure');
+        return false;
       }
     },
 
-    async atomicSheetDeleteUpdate(sheetId, newOrder, isUnlinked = false) {
-      if (!isDatabaseLinked || !firebaseDb || isApplyingRemoteUpdate) {
-        showToast('Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.', 'warn');
-        return;
+    async atomicSheetDeleteUpdate(sheetId, newOrder, isUnlinked = false, deletedSheetSnapshot = null) {
+      if (!isDatabaseLinked || !hasLoadedInitialSnapshot || !firebaseDb || isApplyingRemoteUpdate) {
+        showToast('Database not linked or still loading. Delete aborted.', 'warn');
+        return false;
       }
       await this.flushPendingUpdates();
 
-      const now = Date.now();
+      const now = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
+      // Soft-delete archive FIRST before removing from active map
+      if (Core && deletedSheetSnapshot) {
+        recordAndSyncSheetVersion(sheetId, isUnlinked, deletedSheetSnapshot, 'pre-sheet-delete');
+        archiveState = Core.softDeleteSheet(archiveState, {
+          sheetId,
+          isUnlinked,
+          sheet: deletedSheetSnapshot,
+          actor: getCurrentActor(),
+          reason: 'user-sheet-delete',
+          timestamp: now
+        });
+        saveLocalArchiveState();
+        syncArchiveToFirebaseBestEffort();
+      }
+      if (recoveryVault) {
+        recoveryVault.saveSnapshot(appState, `post-soft-delete:${sheetId}`, getCurrentActor()).catch(() => {});
+      }
+
       const updates = {};
       if (isUnlinked) {
         updates[`masterLedgerV1/unlinkedSheets/${sheetId}`] = null;
@@ -1324,20 +1966,23 @@
       try {
         setSyncIndicator('saving');
         await firebaseDb.ref().update(updates);
+        lastAppliedUpdatedAt = now;
         if (isDatabaseLinked) setSyncIndicator('synced');
+        return true;
       } catch (err) {
         setDatabaseLinkageState(false, 'write-failure');
+        return false;
       }
     },
 
     async atomicTransferRows(sourceSheetId, sourceSheet, targetSheetId, targetSheet) {
-      if (!isDatabaseLinked || !firebaseDb || isApplyingRemoteUpdate) {
-        showToast('Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.', 'warn');
-        return;
+      if (!isDatabaseLinked || !hasLoadedInitialSnapshot || !firebaseDb || isApplyingRemoteUpdate) {
+        showToast('Database not linked or still loading. Transfer aborted.', 'warn');
+        return false;
       }
       await this.flushPendingUpdates();
 
-      const now = Date.now();
+      const now = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
       const sourcePath = getSheetDbRootPath(sourceSheetId);
       const targetPath = getSheetDbRootPath(targetSheetId);
       const primaryUnlinkedId = getPrimaryUnlinkedSheetId();
@@ -1366,26 +2011,47 @@
 
       try {
         setSyncIndicator('saving');
+        recordAndSyncSheetVersion(sourceSheetId, isUnlinkedTab(sourceSheetId), sourceSheet, 'pre-transfer-source');
+        recordAndSyncSheetVersion(targetSheetId, isUnlinkedTab(targetSheetId), targetSheet, 'pre-transfer-target');
         await firebaseDb.ref().update(updates);
+        lastAppliedUpdatedAt = now;
+        if (Core) {
+          archiveState = Core.appendAuditEvent(archiveState, Core.createAuditEvent({
+            action: 'ROWS_TRANSFER',
+            actor: getCurrentActor(),
+            targetType: 'sheet',
+            targetId: `${sourceSheetId}->${targetSheetId}`,
+            targetName: `${sourceSheet?.metadata?.name || sourceSheetId} -> ${targetSheet?.metadata?.name || targetSheetId}`,
+            timestamp: now
+          }));
+          saveLocalArchiveState();
+          syncArchiveToFirebaseBestEffort();
+        }
         if (isDatabaseLinked) setSyncIndicator('synced');
+        return true;
       } catch (err) {
         setDatabaseLinkageState(false, 'write-failure');
+        return false;
       }
     },
 
     async atomicTransferRowsToUnlinked(sourceSheetId, sourceRows, targetUnlinkedSheetId, targetUnlinkedSheet) {
       const sourceSheet = getSheetById(sourceSheetId);
-      if (!sourceSheet) return;
+      if (!sourceSheet) return false;
       sourceSheet.rows = sourceRows;
-      await this.atomicTransferRows(sourceSheetId, sourceSheet, targetUnlinkedSheetId, targetUnlinkedSheet);
+      return this.atomicTransferRows(sourceSheetId, sourceSheet, targetUnlinkedSheetId, targetUnlinkedSheet);
     },
 
-    async atomicFullSync(state) {
-      if (!firebaseDb || isApplyingRemoteUpdate) return;
+    async atomicFullSync(state, options = {}) {
+      if (!firebaseDb || isApplyingRemoteUpdate) return false;
       clearTimeout(this.debounceTimer);
-      this.pendingUpdates = {};
+      this.debounceTimer = null;
 
-      const now = Date.now();
+      // Guardrail: validate before touching remote DB
+      const allowDestructive = Boolean(options.allowDestructiveReset);
+      const confirmationFlag = options.confirmationFlag || '';
+
+      const now = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
       const primaryUnlinkedId = state.unlinkedSheetOrder?.[0] || Object.keys(state.unlinkedSheets || {})[0];
       const primaryUnlinkedSheet = primaryUnlinkedId ? state.unlinkedSheets[primaryUnlinkedId] : null;
       const payload = {
@@ -1402,51 +2068,116 @@
 
       try {
         setSyncIndicator('saving');
-        await firebaseDb.ref('masterLedgerV1').set(payload);
+        if (recoveryVault && hasLoadedInitialSnapshot) {
+          await recoveryVault.saveSnapshot(state, options.reason || 'full-sync', getCurrentActor()).catch(() => {});
+        }
+        const rootRef = firebaseDb.ref('masterLedgerV1');
+        let guardError = null;
+        const txnResult = await rootRef.transaction((currentRemote) => {
+          try {
+            if (Core) {
+              Core.assertSafeFullWrite({
+                hasLoadedInitialSnapshot: hasLoadedInitialSnapshot || allowDestructive,
+                currentRemoteState: currentRemote,
+                nextState: payload,
+                allowDestructiveReset: allowDestructive,
+                confirmationFlag,
+                isProduction: Core.isProductionHost()
+              });
+              if (!allowDestructive && currentRemote) {
+                const occ = Core.checkConcurrency({
+                  expectedUpdatedAt: lastAppliedUpdatedAt,
+                  remoteState: currentRemote,
+                  clientId: instanceClientId
+                });
+                if (!occ.ok) {
+                  throw new Core.ConflictError('Another tab updated the database more recently. Refusing stale full overwrite.');
+                }
+              }
+            }
+          } catch (err) {
+            guardError = err;
+            return undefined; // Abort transaction safely!
+          }
+          return payload;
+        });
+
+        if (guardError) {
+          console.error('Destructive write guardrail blocked full sync:', guardError);
+          showToast(guardError.message, 'warn');
+          return false;
+        }
+        if (!txnResult.committed) {
+          showToast('Full sync aborted due to concurrent database update. Please review latest data.', 'warn');
+          return false;
+        }
+
+        lastAppliedUpdatedAt = now;
+        if (Core) {
+          archiveState = Core.appendAuditEvent(archiveState, Core.createAuditEvent({
+            action: allowDestructive ? 'WORKBOOK_RESTORE_OR_RESET' : 'WORKBOOK_SYNC',
+            actor: getCurrentActor(),
+            targetType: 'workbook',
+            targetId: 'masterLedgerV1',
+            targetName: options.reason || 'sync',
+            timestamp: now
+          }));
+          saveLocalArchiveState();
+          syncArchiveToFirebaseBestEffort();
+        }
         setDatabaseLinkageState(true);
+        return true;
       } catch (err) {
-        setDatabaseLinkageState(false, 'write-failure');
+        console.error('atomicFullSync failed:', err);
+        setDatabaseLinkageState(false, /permission/i.test(String(err?.message || '')) ? 'permission-denied' : 'write-failure');
+        return false;
       }
     }
   };
 
-  function persistAndSyncState(immediate = false) {
-    if (!isDatabaseLinked) {
-      showToast('Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.', 'warn');
+  function persistAndSyncState(immediate = false, options = {}) {
+    if (!isDatabaseLinked || !hasLoadedInitialSnapshot) {
+      showToast('Database not linked or still loading. Data entry is disabled to protect your sheets.', 'warn');
       return;
     }
-    appState.updatedAt = Date.now();
+    appState.updatedAt = Math.max(Date.now(), lastAppliedUpdatedAt + 1);
 
     if (immediate) {
-      FirebaseSyncManager.atomicFullSync(appState);
+      void FirebaseSyncManager.atomicFullSync(appState, options);
     }
   }
 
   const BUILTIN_FIREBASE_CONFIG = Object.freeze({
-    apiKey: 'AIzaSyCJLCXGc4_b7xEtwGVbnmQXT1zLjsJpIl0',
-    authDomain: 'reliable-stock-updates.firebaseapp.com',
-    databaseURL: 'https://reliable-stock-updates-default-rtdb.asia-southeast1.firebasedatabase.app',
-    projectId: 'reliable-stock-updates',
-    storageBucket: 'reliable-stock-updates.firebasestorage.app',
-    messagingSenderId: '1064021891420',
-    appId: '1:1064021891420:web:88f6bf4660850ad3b58999'
+    apiKey: 'AIzaSyDSWqrXU8zj8cgf5Hqz-lDQ1MgVFqfVKTk',
+    authDomain: 'jewellery2026reliable.firebaseapp.com',
+    databaseURL: 'https://jewellery2026reliable-default-rtdb.asia-southeast1.firebasedatabase.app',
+    projectId: 'jewellery2026reliable',
+    storageBucket: 'jewellery2026reliable.firebasestorage.app',
+    messagingSenderId: '942211910337',
+    appId: '1:942211910337:web:66b9626444f200dfd4a240'
   });
+
+  let pendingAuthWaitUnsub = null;
 
   function resolveFirebaseConfig() {
     return BUILTIN_FIREBASE_CONFIG;
   }
 
   function initFirebaseConnection() {
-    // Strip any legacy local cache / override keys
+    // Remove only legacy manual config override key — preserve recovery vault & archive backups!
     try {
       localStorage.removeItem('masterLedgerFirebaseConfig_v1');
-      localStorage.removeItem('masterLedgerLocalState_v1');
     } catch (_) {}
 
     const config = resolveFirebaseConfig();
     if (!config || !config.databaseURL || typeof window.firebase === 'undefined') {
       setDatabaseLinkageState(false, 'no-config');
       return;
+    }
+
+    if (pendingAuthWaitUnsub) {
+      try { pendingAuthWaitUnsub(); } catch (_) {}
+      pendingAuthWaitUnsub = null;
     }
 
     try {
@@ -1456,58 +2187,62 @@
         connectGraceTimer = null;
       }
 
+      // Option A: Reuse the suite's default authenticated Firebase app (jewellery2026reliable)
+      // so every RTDB read/write carries the signed-in user's Auth token.
       if (!firebaseAppInstance) {
-        const existingApp = window.firebase.apps.find((app) => app.name === 'order-update');
-        firebaseAppInstance = existingApp || window.firebase.initializeApp(config, 'order-update');
+        const defaultApp = window.firebase.apps.find((app) => app.name === '[DEFAULT]');
+        firebaseAppInstance = defaultApp || window.firebase.initializeApp(config);
+      }
+
+      // On http(s), wait for Firebase Auth to resolve currentUser before attaching RTDB listeners
+      if (
+        window.location.protocol !== 'file:' &&
+        typeof window.firebase.auth === 'function'
+      ) {
+        const authInst = window.firebase.auth(firebaseAppInstance);
+        if (!authInst.currentUser) {
+          setDatabaseLinkageState(false, 'connecting');
+          pendingAuthWaitUnsub = authInst.onAuthStateChanged((user) => {
+            if (pendingAuthWaitUnsub) {
+              try { pendingAuthWaitUnsub(); } catch (_) {}
+              pendingAuthWaitUnsub = null;
+            }
+            if (user) {
+              initFirebaseConnection();
+            } else {
+              setDatabaseLinkageState(false, 'permission-denied');
+            }
+          });
+          return;
+        }
       }
 
       firebaseDb = window.firebase.database(firebaseAppInstance);
 
       let hasConnectedOnce = false;
-      let hasConfirmedRestConnection = false;
-      let lastAppliedUpdatedAt = 0;
 
-      // Show disconnected warning only if live connection does not succeed within 4.5s
+      // Show disconnected warning only if live connection + initial snapshot do not succeed within 6s
       connectGraceTimer = setTimeout(() => {
-        if (!isDatabaseLinked) {
+        if (!isDatabaseLinked && !isEmptyDbBlocked) {
           setDatabaseLinkageState(false, 'timeout');
         }
-      }, 4500);
-
-      // Fast-path parallel REST fetch (1 RTT) so live data renders & unlocks without waiting for cold WebSocket handshake
-      const earlyPromise = window.__earlyOrderLedgerPromise || (
-        window.location.protocol !== 'file:' && typeof fetch === 'function'
-          ? fetch(`${config.databaseURL}/masterLedgerV1.json`, { cache: 'no-store' })
-              .then((r) => (r.ok ? r.json() : null))
-              .catch(() => null)
-          : null
-      );
-      window.__earlyOrderLedgerPromise = null;
-
-      if (earlyPromise && typeof earlyPromise.then === 'function') {
-        earlyPromise.then((restVal) => {
-          if (!restVal || typeof restVal !== 'object') return;
-          hasConfirmedRestConnection = true;
-          if (!hasLoadedInitialSnapshot) {
-            hasLoadedInitialSnapshot = true;
-            const remoteTs = Number(restVal.updatedAt || 0);
-            if (remoteTs) lastAppliedUpdatedAt = remoteTs;
-            applyIncomingExternalState(restVal);
-          }
-          setDatabaseLinkageState(true);
-        }).catch(() => {});
-      }
+      }, 6000);
 
       // Monitor live database connectivity via .info/connected
+      // CRITICAL FIX: Never unlock data entry until hasLoadedInitialSnapshot === true!
       const infoRef = firebaseDb.ref('.info/connected');
       FirebaseSyncManager.attachListener(infoRef, 'value', (snap) => {
         const connected = snap.val() === true;
         if (connected) {
           hasConnectedOnce = true;
-          setDatabaseLinkageState(true);
+          if (hasLoadedInitialSnapshot && !isEmptyDbBlocked) {
+            setDatabaseLinkageState(true);
+          } else {
+            setDatabaseLinkageState(false, isEmptyDbBlocked ? 'empty-db' : 'loading');
+          }
         } else if (hasConnectedOnce) {
           setDatabaseLinkageState(false, 'connection-lost');
-        } else if (!hasConfirmedRestConnection && !isDatabaseLinked) {
+        } else if (!isDatabaseLinked) {
           setDatabaseLinkageState(false, 'connecting');
         }
       });
@@ -1517,24 +2252,57 @@
       FirebaseSyncManager.attachListener(rootRef, 'value', (snapshot) => {
         const remoteVal = snapshot.val();
         if (!remoteVal) {
-          hasLoadedInitialSnapshot = true;
-          FirebaseSyncManager.atomicFullSync(appState);
-          setDatabaseLinkageState(true);
+          // CRITICAL FIX: NEVER auto-overwrite an empty/null DB node with blank defaults!
+          hasLoadedInitialSnapshot = false;
+          isEmptyDbBlocked = true;
+          setDatabaseLinkageState(false, 'empty-db');
+          const bestBackup = recoveryVault ? recoveryVault.getBestNonEmptySnapshot() : null;
+          showToast(
+            bestBackup
+              ? 'Live DB node is empty! Automatic overwrite blocked. Open Sync modal to restore your local recovery snapshot.'
+              : 'Live DB node is empty! Automatic overwrite blocked to protect data.',
+            'warn'
+          );
           return;
         }
 
+        isEmptyDbBlocked = false;
         const remoteTs = Number(remoteVal.updatedAt || 0);
         if (hasLoadedInitialSnapshot && remoteTs && remoteTs === lastAppliedUpdatedAt) {
           setDatabaseLinkageState(true);
           return;
         }
 
+        // Ignore stale snapshots arriving out of order
+        if (
+          hasLoadedInitialSnapshot &&
+          Core &&
+          !Core.shouldApplyRemoteSnapshot(remoteTs, lastAppliedUpdatedAt, false)
+        ) {
+          return;
+        }
+
         if (!hasLoadedInitialSnapshot || remoteVal.lastModifiedBy !== instanceClientId) {
+          const prevNonEmpty = Core ? Core.summarizeWorkbook(appState).nonEmptyRows : 0;
           hasLoadedInitialSnapshot = true;
           if (remoteTs) lastAppliedUpdatedAt = remoteTs;
           applyIncomingExternalState(remoteVal);
+
+          const nextNonEmpty = Core ? Core.summarizeWorkbook(appState).nonEmptyRows : 0;
+          if (recoveryVault && nextNonEmpty > 0) {
+            recoveryVault.saveSnapshot(appState, 'remote-snapshot', getCurrentActor()).catch(() => {});
+          } else if (prevNonEmpty >= 3 && nextNonEmpty === 0) {
+            showToast('Warning: Remote workbook became empty! Check Sync modal Recovery Snapshots immediately.', 'warn');
+          }
+
+          // Non-destructive migration: patch ONLY missing unlinkedSheets keys, never overwrite existing sheets!
           if (!remoteVal.unlinkedSheets || !remoteVal.unlinkedSheetOrder) {
-            FirebaseSyncManager.atomicFullSync(appState);
+            firebaseDb.ref().update({
+              'masterLedgerV1/unlinkedSheets': appState.unlinkedSheets,
+              'masterLedgerV1/unlinkedSheetOrder': appState.unlinkedSheetOrder,
+              'masterLedgerV1/updatedAt': Math.max(Date.now(), remoteTs + 1),
+              'masterLedgerV1/lastModifiedBy': instanceClientId
+            }).catch(() => {});
           }
         } else if (remoteTs) {
           lastAppliedUpdatedAt = remoteTs;
@@ -2933,7 +3701,7 @@
 
     const basePath = getSheetDbRootPath(activeTab);
 
-    FirebaseSyncManager.queueKeystrokeUpdate(`${basePath}/rows/${rowIndex}/${field}`, valueToStore);
+    FirebaseSyncManager.queueCellEdit(activeTab, rowId, field, valueToStore, now);
     FirebaseSyncManager.queueKeystrokeUpdate(`${basePath}/metadata/updatedAt`, now);
   }
 
@@ -2958,7 +3726,7 @@
       sheet.metadata.updatedAt = now;
       appState.updatedAt = now;
       const basePath = getSheetDbRootPath(activeTab);
-      FirebaseSyncManager.queueKeystrokeUpdate(`${basePath}/rows/${rowIndex}/${field}`, trimmed);
+      FirebaseSyncManager.queueCellEdit(activeTab, rowId, field, trimmed, now);
       FirebaseSyncManager.queueKeystrokeUpdate(`${basePath}/metadata/updatedAt`, now);
     }
   }
@@ -3418,6 +4186,21 @@
     const sheet = getActiveSheetObject();
     if (!sheet) return;
 
+    const deletedRow = sheet.rows.find(r => r.id === rowId);
+    if (Core && deletedRow) {
+      recordAndSyncSheetVersion(activeTab, true, sheet, `pre-delete-row-${serialNumber}`);
+      archiveState = Core.softDeleteRows(archiveState, {
+        sheetId: activeTab,
+        sheetName: sheet.metadata?.name || activeTab,
+        isUnlinked: true,
+        rows: [deletedRow],
+        actor: getCurrentActor(),
+        reason: `delete-row-${serialNumber}`
+      });
+      saveLocalArchiveState();
+      syncArchiveToFirebaseBestEffort();
+    }
+
     pushUndoSnapshot(`Delete Row #${serialNumber}`);
 
     sheet.rows = sheet.rows.filter(r => r.id !== rowId);
@@ -3431,7 +4214,7 @@
 
     FirebaseSyncManager.atomicSheetRowsUpdate(activeTab, sheet.rows);
     renderActiveSheet();
-    showToast(`Deleted Row #${serialNumber}`);
+    showToast(`Deleted Row #${serialNumber} (recoverable in Sync → Trash)`);
   }
 
   function deleteSingleRow(rowId, serialNumber) {
@@ -3462,6 +4245,21 @@
 
     const targetSet = new Set(targetIds);
     const count = targetSet.size;
+    const deletedRows = sheet.rows.filter(r => targetSet.has(r.id));
+    if (Core && deletedRows.length > 0) {
+      recordAndSyncSheetVersion(activeTab, true, sheet, `pre-bulk-delete-${count}-rows`);
+      archiveState = Core.softDeleteRows(archiveState, {
+        sheetId: activeTab,
+        sheetName: sheet.metadata?.name || activeTab,
+        isUnlinked: true,
+        rows: deletedRows,
+        actor: getCurrentActor(),
+        reason: `bulk-delete-${count}-rows`
+      });
+      saveLocalArchiveState();
+      syncArchiveToFirebaseBestEffort();
+    }
+
     pushUndoSnapshot(`Delete ${count} Selected Row(s)`);
 
     sheet.rows = sheet.rows.filter(r => !targetSet.has(r.id));
@@ -3475,7 +4273,7 @@
 
     FirebaseSyncManager.atomicSheetRowsUpdate(activeTab, sheet.rows);
     renderActiveSheet();
-    showToast(`Deleted ${count} row(s)`);
+    showToast(`Deleted ${count} row(s) (recoverable in Sync → Trash)`);
   }
 
   function deleteSelectedRows() {
@@ -4252,8 +5050,9 @@
     const newIndex = appState.sheetOrder.length + 1;
     const sheetId = generateId('sheet');
     const sheetName = `Sheet ${newIndex}`;
+    const newSheetObj = createNewSheetObject(sheetId, sheetName, appState.sheetOrder.length);
 
-    appState.sheets[sheetId] = createNewSheetObject(sheetId, sheetName, appState.sheetOrder.length);
+    appState.sheets[sheetId] = newSheetObj;
     appState.sheetOrder.push(sheetId);
     appState.updatedAt = Date.now();
 
@@ -4263,7 +5062,7 @@
     focusedRowId = null;
     focusedField = null;
 
-    persistAndSyncState(true);
+    FirebaseSyncManager.atomicCreateSheet(sheetId, newSheetObj, false);
     closeMobileSidebar();
     renderApp();
     showToast(`Created ${sheetName}`);
@@ -4351,7 +5150,8 @@
 
     const sheetId = generateId('unlinked');
     const orderIdx = appState.unlinkedSheetOrder.length;
-    appState.unlinkedSheets[sheetId] = createNewSheetObject(sheetId, rawName, orderIdx);
+    const newSheetObj = createNewSheetObject(sheetId, rawName, orderIdx);
+    appState.unlinkedSheets[sheetId] = newSheetObj;
     appState.unlinkedSheetOrder.push(sheetId);
     appState.updatedAt = Date.now();
 
@@ -4361,7 +5161,7 @@
     focusedRowId = null;
     focusedField = null;
 
-    persistAndSyncState(true);
+    FirebaseSyncManager.atomicCreateSheet(sheetId, newSheetObj, true);
     closeCreateUnlinkedModal();
     closeMobileSidebar();
     renderApp();
@@ -4438,6 +5238,7 @@
     if (!sheetIdToDelete || !sheet) return;
 
     const sheetName = sheet.metadata.name;
+    const deletedSnapshot = JSON.parse(JSON.stringify(sheet));
 
     pushUndoSnapshot(`Delete ${sheetName}`);
 
@@ -4450,7 +5251,7 @@
         activeTab = appState.unlinkedSheetOrder[0] || appState.sheetOrder[0] || 'master';
       }
 
-      FirebaseSyncManager.atomicSheetDeleteUpdate(sheetIdToDelete, appState.unlinkedSheetOrder, true);
+      FirebaseSyncManager.atomicSheetDeleteUpdate(sheetIdToDelete, appState.unlinkedSheetOrder, true, deletedSnapshot);
     } else {
       delete appState.sheets[sheetIdToDelete];
       appState.sheetOrder = appState.sheetOrder.filter(id => id !== sheetIdToDelete);
@@ -4460,11 +5261,11 @@
         activeTab = appState.sheetOrder[0] || 'master';
       }
 
-      FirebaseSyncManager.atomicSheetDeleteUpdate(sheetIdToDelete, appState.sheetOrder, false);
+      FirebaseSyncManager.atomicSheetDeleteUpdate(sheetIdToDelete, appState.sheetOrder, false, deletedSnapshot);
     }
 
     renderApp();
-    showToast(`Deleted ${sheetName}`);
+    showToast(`Deleted ${sheetName} (recoverable in Sync → Trash)`);
   }
 
   function promptDeleteSheet(sheetId) {
@@ -4938,11 +5739,12 @@
     dom.sheetTitleInput.addEventListener('input', handleSheetRenameInput);
     dom.sheetTitleInput.addEventListener('blur', () => {
       if (!isDatabaseLinked || !isEditMode) return;
+      const sheet = getActiveSheetObject();
+      if (!sheet) return;
       if (!dom.sheetTitleInput.value.trim()) {
-        const sheet = getActiveSheetObject();
-        dom.sheetTitleInput.value = sheet?.metadata?.name || 'Sheet';
+        dom.sheetTitleInput.value = sheet.metadata?.name || 'Sheet';
       }
-      persistAndSyncState(true);
+      FirebaseSyncManager.atomicSheetRenameUpdate(activeTab, Sanitizer.sanitizeSheetName(dom.sheetTitleInput.value));
     });
     dom.sheetTitleInput.addEventListener('keydown', (e) => {
       if (!isDatabaseLinked || !isEditMode) return;
@@ -5008,14 +5810,34 @@
       }
     });
 
-    // Firebase Database Status Modal (Hardcoded Live Credentials)
-    const openFirebaseModal = () => dom.firebaseConfigModal.classList.remove('hidden');
+    // Firebase Database Status, Recovery Vault & Trash Modal
+    const openFirebaseModal = () => {
+      renderRecoveryModalSections();
+      dom.firebaseConfigModal.classList.remove('hidden');
+    };
     const closeFirebaseModal = () => dom.firebaseConfigModal.classList.add('hidden');
     dom.syncStatusBtn.addEventListener('click', openFirebaseModal);
     dom.openFirebaseModalSidebarBtn.addEventListener('click', openFirebaseModal);
     dom.closeFirebaseModalBtn.addEventListener('click', closeFirebaseModal);
     if (dom.closeFirebaseModalFooterBtn) {
       dom.closeFirebaseModalFooterBtn.addEventListener('click', closeFirebaseModal);
+    }
+    if (dom.saveLocalVaultSnapshotBtn && recoveryVault) {
+      dom.saveLocalVaultSnapshotBtn.addEventListener('click', async () => {
+        const res = await recoveryVault.saveSnapshot(appState, 'manual-snapshot', getCurrentActor());
+        if (res.ok) {
+          renderRecoveryModalSections();
+          showToast(res.deduplicated ? 'Snapshot matches latest backup (verified).' : 'Saved verified recovery snapshot.');
+        } else {
+          showToast(res.message || 'Could not save snapshot (storage quota exceeded?).', 'warn');
+        }
+      });
+    }
+    if (dom.retryPendingFlushBtn) {
+      dom.retryPendingFlushBtn.addEventListener('click', async () => {
+        await FirebaseSyncManager.flushPendingUpdates();
+        renderRecoveryModalSections();
+      });
     }
 
     // Create New Unlinked Sheet Modal
@@ -5087,13 +5909,24 @@
     });
 
     dom.importJsonBackupInput.addEventListener('change', (e) => {
-      if (!isDatabaseLinked) {
+      if (!isDatabaseLinked && !isEmptyDbBlocked) {
         showToast('Database not linked / Connection lost. Data entry is disabled until connection to the live database is restored.', 'warn');
         e.target.value = '';
         return;
       }
       const file = e.target.files?.[0];
       if (!file) return;
+
+      if (Core) {
+        try {
+          Core.validateUploadFileMeta({ name: file.name, size: file.size }, ['.json']);
+        } catch (valErr) {
+          showToast(valErr.message, 'warn');
+          e.target.value = '';
+          return;
+        }
+      }
+
       const reader = new FileReader();
       reader.onload = async () => {
         try {
@@ -5101,8 +5934,9 @@
           let dataToRestore = null;
 
           if (parsed && parsed.checksum && parsed.data) {
-            const computed = await CryptoSecurity.sha256(JSON.stringify(parsed.data));
-            if (computed !== parsed.checksum) {
+            const legacyCheck = await CryptoSecurity.sha256(JSON.stringify(parsed.data));
+            const canonicalCheck = Core ? await Core.sha256(Core.stableStringify(parsed.data)) : legacyCheck;
+            if (legacyCheck !== parsed.checksum && canonicalCheck !== parsed.checksum) {
               const proceed = window.confirm(
                 'Security Warning: The integrity checksum for this backup does not match! It may be corrupted or modified. Restore anyway?'
               );
@@ -5116,14 +5950,44 @@
             dataToRestore = parsed;
           }
 
+          const normalized = normalizeAppState(dataToRestore);
+          if (Core) {
+            const validation = Core.validateWorkbookState(normalized);
+            if (!validation.valid) {
+              showToast(`Backup validation failed: ${validation.errors[0]}`, 'warn');
+              return;
+            }
+            if (recoveryVault) {
+              await recoveryVault.saveSnapshot(appState, 'pre-json-restore', getCurrentActor()).catch(() => {});
+            }
+          }
+
+          const summary = Core ? Core.summarizeWorkbook(normalized) : null;
+          const confirmMsg = summary
+            ? `Restore backup containing ${summary.totalSheetCount} sheet(s) and ${summary.nonEmptyRows} non-empty row(s)? A pre-restore safety snapshot has been saved.`
+            : 'Restore backup to live database?';
+          if (!window.confirm(confirmMsg)) {
+            showToast('Restore cancelled', 'warn');
+            return;
+          }
+
           pushUndoSnapshot('Restore JSON Backup');
-          appState = normalizeAppState(dataToRestore);
-          persistAndSyncState(true);
-          renderApp();
-          closeFirebaseModal();
-          showToast('Restored and verified JSON backup to live database');
+          appState = normalized;
+          const ok = await FirebaseSyncManager.atomicFullSync(appState, {
+            allowDestructiveReset: true,
+            confirmationFlag: Core ? Core.DESTRUCTIVE_RESET_FLAG : '',
+            reason: `json-restore:${file.name}`
+          });
+          if (ok) {
+            isEmptyDbBlocked = false;
+            hasLoadedInitialSnapshot = true;
+            setDatabaseLinkageState(true);
+            renderApp();
+            closeFirebaseModal();
+            showToast('Restored and verified JSON backup to live database');
+          }
         } catch (err) {
-          showToast('Invalid JSON backup file', 'warn');
+          showToast(`Invalid JSON backup file: ${err?.message || 'parse error'}`, 'warn');
         }
       };
       reader.readAsText(file);
@@ -5157,7 +6021,22 @@
       }
     });
 
-    // Browser Network State Events
+    // Browser Network State & Unsaved-Edit Unload Guardrails
+    window.addEventListener('beforeunload', (e) => {
+      const pendingCount = (rowKeyedBuffer ? rowKeyedBuffer.size() : 0) +
+        Object.keys(FirebaseSyncManager.pendingUpdates || {}).length;
+      if (pendingCount > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (isDatabaseLinked && hasLoadedInitialSnapshot) {
+        void FirebaseSyncManager.flushPendingUpdates();
+      }
+    });
+
     window.addEventListener('online', () => {
       initFirebaseConnection();
     });
