@@ -1,4 +1,4 @@
-const CACHE_NAME = 'reliable-jewellery-v33';
+const CACHE_NAME = 'reliable-jewellery-v34';
 const ASSETS = [
     './',
     './index.html',
@@ -38,6 +38,7 @@ const ASSETS = [
     './manufacturing-stock/firebase-config.js',
     './order-update/index.html',
     './order-update/styles.css',
+    './order-update/persistence-core.js',
     './order-update/app.js',
     './order-update/firebase-config.js',
     './overtime/index.html',
