@@ -203,6 +203,15 @@ test('TSV/CSV round-trip preserves quotes, newlines, empty cells, Unicode, and d
   assert.equal(parsedCsv[1][4], 'Suresh, Jr.');
 });
 
+test('stripScriptTags removes obfuscated/nested/spaced script tags without regex bypasses', () => {
+  assert.equal(core.Sanitizer.stripScriptTags('hello <script>alert(1)</script > world'), 'hello  world');
+  assert.equal(core.Sanitizer.stripScriptTags('x<SCRIPT type="text/javascript">bad()</SCRIPT\t>y'), 'xy');
+  assert.equal(core.Sanitizer.stripScriptTags('<scr<script>ipt>alert(1)</script>'), '<scr');
+  assert.equal(core.Sanitizer.stripScriptTags('<scr<script>x</script>ipt>alert(2)</script>'), '');
+  assert.equal(core.Sanitizer.stripScriptTags('unclosed <script src="x.js">tail'), 'unclosed tail');
+  assert.equal(core.Sanitizer.stripScriptTags('weight < 5g and > 2g'), 'weight < 5g and > 2g');
+});
+
 test('Formula-injection neutralization protects exports without mutating signed numbers', () => {
   assert.equal(core.Sanitizer.isFormulaRisk('=SUM(A1:A2)'), true);
   assert.equal(core.Sanitizer.isFormulaRisk('@cmd|calc'), true);

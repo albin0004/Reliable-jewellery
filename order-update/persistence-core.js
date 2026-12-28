@@ -199,7 +199,40 @@
 
     stripScriptTags(str) {
       if (!str) return '';
-      return String(str).replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
+      const input = String(str);
+      // Deterministic non-regex scanner: strips <script ...>...</script ...> blocks
+      // including nested tags, uppercase variants, and whitespace before ">".
+      let current = input;
+      let prev = '';
+      while (current !== prev) {
+        prev = current;
+        const lower = current.toLowerCase();
+        const startIdx = lower.indexOf('<script');
+        if (startIdx === -1) break;
+        const nextChar = lower[startIdx + 7];
+        if (nextChar !== undefined && nextChar !== '>' && !/\s/.test(nextChar) && nextChar !== '/') {
+          // Not actually a <script tag (e.g., "<scripted"), advance past it safely
+          const before = current.slice(0, startIdx + 7);
+          const after = this.stripScriptTags(current.slice(startIdx + 7));
+          return before + after;
+        }
+        const closeStart = lower.indexOf('</script', startIdx);
+        if (closeStart !== -1) {
+          const closeEnd = current.indexOf('>', closeStart);
+          if (closeEnd !== -1) {
+            current = current.slice(0, startIdx) + current.slice(closeEnd + 1);
+            continue;
+          }
+        }
+        // Unclosed <script tag: drop the opening tag token so no active tag remains
+        const openEnd = current.indexOf('>', startIdx);
+        if (openEnd !== -1) {
+          current = current.slice(0, startIdx) + current.slice(openEnd + 1);
+        } else {
+          current = current.slice(0, startIdx);
+        }
+      }
+      return current;
     },
 
     sanitizeText(raw, maxLength = 500) {
