@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="NARRATION - Stock Reconciliation & Management Ledger">
-  <title>NARRATION | Stock Reconciliation</title>
+  <meta name="description" content="Narration — Stock Reconciliation & Management Ledger">
+  <title>Narration · Stock Reconciliation</title>
 
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -21,10 +21,9 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.js"></script>
 
-  <!-- Firebase SDKs (Realtime DB, Auth & Firestore for Auth Shield) -->
+  <!-- Firebase SDKs (Realtime DB & Auth) -->
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
 
   <!-- Supabase Realtime SDK for Multi-Device Subscriptions -->
@@ -37,370 +36,397 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app-wrapper">
-    
-    <!-- Top Header -->
-    <header class="app-header">
-      <div class="brand">
-        <a href="../index.html" class="btn btn-sm back-suite-red" title="Back to Reliable Suite" style="text-decoration: none; margin-right: 0.25rem;">
-          <span>← Back</span>
-        </a>
-        <div class="brand-icon">
-          <i data-lucide="gem"></i>
-        </div>
-        <div class="brand-text">
-          <h1>NARRATION</h1>
-        </div>
-      </div>
+  <div class="app-shell">
 
-      <div class="header-controls">
-        <div id="syncBadge" class="sync-status-badge connecting" title="Real-Time Sync Status">
-          <span class="sync-dot"></span>
-          <span id="syncStatusText">Syncing...</span>
+    <!-- Top Navigation Bar -->
+    <header class="app-header">
+      <div class="app-header-inner">
+        <div class="brand">
+          <a href="../index.html" class="back-suite-link" title="Back to Reliable Suite">
+            <i data-lucide="arrow-left"></i>
+            <span>Suite</span>
+          </a>
+          <span class="brand-divider" aria-hidden="true"></span>
+          <div class="brand-text">
+            <h1>Narration</h1>
+            <span class="brand-subtitle">Stock Reconciliation</span>
+          </div>
         </div>
-        <button id="headerDownloadBtn" class="btn btn-secondary header-download-btn" title="Export full report view as PNG image">
-          <i data-lucide="download"></i>
-          <span>Download</span>
-        </button>
+
+        <div class="header-controls">
+          <div id="syncBadge" class="sync-status-badge connecting" title="Real-Time Sync Status">
+            <span class="sync-dot"></span>
+            <span id="syncStatusText">Syncing</span>
+          </div>
+          <button id="headerDownloadBtn" class="btn btn-outline btn-sm header-download-btn" title="Export current view as PNG image">
+            <i data-lucide="download"></i>
+            <span>Export PNG</span>
+          </button>
+        </div>
       </div>
     </header>
 
-    <!-- App Body Layout with Left-Side Vertical Sidebar & Main Content -->
-    <div class="app-layout-container">
-      
-      <!-- Left-Side Vertical Tab Navigation Sidebar -->
-      <aside id="leftSidebarTabs" class="left-tab-sidebar" data-html2canvas-ignore="true">
-        <div class="sidebar-panel-header">
-          <div class="sidebar-title-box">
-            <i data-lucide="layout-grid"></i>
-            <span>Tabs</span>
-          </div>
-          <button id="mobileSidebarToggleBtn" class="sidebar-mobile-toggle-btn" title="Toggle Navigation Sidebar">
-            <i data-lucide="menu"></i>
-          </button>
-        </div>
-        
-        <div class="sidebar-tab-sections" id="sidebarTabsList">
-          <!-- Dynamically populated as a simple compact list -->
-        </div>
-      </aside>
+    <div class="app-wrapper">
+      <!-- App Body Layout with Left-Side Sheet Navigation & Main Content -->
+      <div class="app-layout-container">
 
-      <!-- Main Content Area (Captured for Image Export) -->
-      <main class="main-content" id="mainCaptureArea">
-        
-        <!-- VIEW 1: Main Narration Sheet / Table (Home View) -->
-        <div class="table-card view-panel" id="narrationView">
-          <!-- Real-Time Connection Warning Banner -->
-          <div id="syncWarningBanner" class="sync-warning-banner hidden" data-html2canvas-ignore="true">
-            <i data-lucide="alert-triangle"></i>
-            <span>Real-time synchronization connection is not established. Working in offline mode (changes saved locally).</span>
-          </div>
-
-          <div class="table-header-row">
-            <div class="table-info" data-html2canvas-ignore="true">
-              <i data-lucide="database"></i>
-              <h2>Stock Reconciliation</h2>
+        <!-- Left-Side Vertical Sheet Navigation -->
+        <aside id="leftSidebarTabs" class="left-tab-sidebar" data-html2canvas-ignore="true" aria-label="Sheet Navigation">
+          <div class="sidebar-panel-header" id="sidebarHeaderBar">
+            <div class="sidebar-title-box">
+              <i data-lucide="layers"></i>
+              <span>Sheets</span>
+              <span id="mobileActiveSheetLabel" class="mobile-active-sheet-badge">Narration</span>
             </div>
-            
-            <!-- Document Level Metadata (Date and Reference) -->
-            <div class="meta-container">
-              <div class="ref-container">
-                <span class="ref-label">DATE:</span>
-                <input type="date" id="docDateInput" class="ref-input">
-              </div>
-              <div class="ref-container">
-                <span class="ref-label">REF:</span>
-                <input type="text" id="referenceInput" placeholder="Enter Ref No..." class="ref-input">
-              </div>
-            </div>
-
-            <div class="table-actions" data-html2canvas-ignore="true">
-              <button id="narrationUndoBtn" class="btn btn-outline btn-sm undo-tab-btn" title="Undo last action in Narration (Ctrl+Z)" disabled>
-                <i data-lucide="undo-2"></i>
-                <span>Undo</span>
-              </button>
-              <button id="resetTableBtn" class="btn btn-outline btn-sm">
-                <i data-lucide="rotate-ccw"></i> Reset
-              </button>
-            </div>
-          </div>
-
-          <!-- Ledger Spreadsheet Grid -->
-          <div class="table-responsive">
-            <table class="ledger-table" id="reconciliationTable">
-              <thead>
-                <tr>
-                  <th class="col-num-th">No.</th>
-                  <th class="col-narration-th" data-col-idx="1">NARRATION</th>
-                  <th class="col-val-th" data-col-idx="2">1</th>
-                  <th class="col-val-th" data-col-idx="3">2</th>
-                  <th class="col-val-th" data-col-idx="4">3</th>
-                  <th class="col-res-th" data-col-idx="5">4</th>
-                  <th class="col-action-th no-capture-cell" data-html2canvas-ignore="true">Action</th>
-                </tr>
-              </thead>
-              <tbody id="tableBody">
-                <!-- Dynamically populated rows (Reserved for sub-sheets, followed by manual entries) -->
-              </tbody>
-              <tfoot>
-                <!-- Bottom Add Extra Row Action -->
-                <tr class="add-row-tr no-copy-row" data-copy-ignore="true" data-html2canvas-ignore="true">
-                  <td colspan="7" class="no-capture-cell" style="padding: 0.5rem 0.75rem; background-color: var(--bg-input);">
-                    <button id="addBottomRowBtn" class="btn btn-secondary btn-sm" style="width: 100%; justify-content: center;">
-                      <i data-lucide="plus-circle"></i> Add Extra Row
-                    </button>
-                  </td>
-                </tr>
-
-                <!-- Summary Rows aligned under Column 4 -->
-                <tr class="summary-tr" data-summary-row="true">
-                  <td colspan="5" class="summary-label-cell" data-col-idx="1">ON HAND STOCK</td>
-                  <td class="summary-value-cell" id="onHandStockVal" data-col-idx="5"></td>
-                  <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
-                </tr>
-                <tr class="summary-tr" data-summary-row="true">
-                  <td colspan="5" class="summary-label-cell" data-col-idx="1">PHYSICAL STOCK</td>
-                  <td class="summary-value-cell input-cell" data-col-idx="5">
-                    <input type="text" inputmode="decimal" id="physicalStockInput" placeholder="" class="summary-table-input">
-                  </td>
-                  <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
-                </tr>
-                <tr class="summary-tr" data-summary-row="true">
-                  <td colspan="5" class="summary-label-cell" data-col-idx="1">DIFFERENCE</td>
-                  <td class="summary-value-cell" id="differenceVal" data-col-idx="5"></td>
-                  <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-
-        </div>
-
-        <!-- VIEW 2: Dynamic Sub-Tab View Panel -->
-        <div class="table-card view-panel hidden" id="subTabContentArea">
-          
-          <div class="table-header-row subtab-header-row">
-            <div class="subtab-header-left">
-              <button id="subTabBackBtn" class="btn btn-outline btn-sm back-to-narration-btn" title="Back to Narration">
-                <i data-lucide="arrow-left"></i>
-                <span>Narration</span>
-              </button>
-              <div class="subtab-title-wrapper">
-                <div class="tab-title-edit-container">
-                  <h2 id="subTabTitleDisplay" class="subtab-title-text" title="Click or use rename to change name">Tab 1</h2>
-                  <span id="subTabGroupBadge" class="subtab-group-badge badge-a">Group A</span>
-                  <button id="editTabNameBtn" class="btn-icon-subtle" title="Rename this tab">
-                    <i data-lucide="edit-3"></i>
-                  </button>
-                  <input type="text" id="subTabTitleInput" class="subtab-title-input hidden" maxlength="35" placeholder="Enter tab name...">
-                </div>
-              </div>
-            </div>
-
-            <!-- Document Level Metadata for Sub-Tab (Date) -->
-            <div class="meta-container">
-              <div class="ref-container">
-                <span class="ref-label">DATE:</span>
-                <input type="date" id="subTabDateInput" class="ref-input">
-              </div>
-            </div>
-
-            <div class="table-actions" data-html2canvas-ignore="true">
-              <button id="subTabUndoBtn" class="btn btn-outline btn-sm undo-tab-btn" title="Undo last action in this tab (Ctrl+Z)" disabled>
-                <i data-lucide="undo-2"></i>
-                <span>Undo</span>
-              </button>
-              <button id="subTabAddRowBtn" class="btn btn-secondary btn-sm">
-                <i data-lucide="plus"></i> Add Item
-              </button>
-              <button id="subTabSaveBackupBtn" class="btn btn-primary btn-sm hidden" title="Save today's Column 3 Total & Net Loss to Monthly Backup">
-                <i data-lucide="save"></i>
-                <span>Save to Backup</span>
-              </button>
-              <button id="subTabResetBtn" class="btn btn-outline btn-sm reset-tab-btn" title="Reset this tab only">
-                <i data-lucide="rotate-ccw"></i> Reset Tab
-              </button>
-              <button id="subTabDeleteTabBtn" class="btn btn-outline btn-sm delete-tab-btn" title="Delete this tab">
-                <i data-lucide="trash-2"></i> Delete Tab
-              </button>
-            </div>
-          </div>
-
-          <!-- Metric Highlight Cards Area for Active Sub-Tab -->
-          <div id="subTabMetricsArea" class="subtab-metrics-container">
-            <!-- Dynamically populated metric cards -->
-          </div>
-
-          <!-- Active Sub-Tab Table -->
-          <div class="table-responsive">
-            <table class="ledger-table subtab-ledger-table" id="subTabTable">
-              <thead id="subTabTableHead">
-                <!-- Dynamically populated according to tab group -->
-              </thead>
-              <tbody id="subTabTableBody">
-                <!-- Dynamically populated rows -->
-              </tbody>
-              <tfoot id="subTabTableFoot">
-                <!-- Dynamically populated footer calculations -->
-              </tfoot>
-            </table>
-          </div>
-
-          <!-- Bottom Add Row Action for Sub-Tabs -->
-          <div class="subtab-bottom-actions" data-html2canvas-ignore="true" style="margin-top: 0.85rem;">
-            <button id="subTabBottomAddRowBtn" class="btn btn-secondary btn-sm" style="width: 100%; justify-content: center;">
-              <i data-lucide="plus-circle"></i> + Add Item
+            <button id="mobileSidebarToggleBtn" class="sidebar-mobile-toggle-btn" type="button" title="Toggle Navigation" aria-label="Toggle Sheet Navigation">
+              <i data-lucide="chevron-down"></i>
             </button>
           </div>
 
-        </div>
+          <nav class="sidebar-tab-sections" id="sidebarTabsList">
+            <!-- Dynamically populated navigation list -->
+          </nav>
+        </aside>
 
-        <!-- VIEW 3: Group A Monthly Backups & Summary View -->
-        <div class="table-card view-panel hidden" id="backupsView">
-          <div class="table-header-row subtab-header-row">
-            <div class="subtab-header-left">
-              <button id="backupsBackBtn" class="btn btn-outline btn-sm back-to-narration-btn" title="Back to Narration">
-                <i data-lucide="arrow-left"></i>
-                <span>Narration</span>
+        <!-- Main Content Area (Captured for Image Export) -->
+        <main class="main-content" id="mainCaptureArea">
+
+          <!-- VIEW 1: Main Narration Sheet / Table (Home View) -->
+          <section class="table-card view-panel" id="narrationView">
+            <!-- Real-Time Connection Warning Banner -->
+            <div id="syncWarningBanner" class="sync-warning-banner hidden" data-html2canvas-ignore="true">
+              <i data-lucide="wifi-off"></i>
+              <span>Working offline — changes are saved locally and will sync when reconnected.</span>
+            </div>
+
+            <div class="table-header-row">
+              <div class="table-info" data-html2canvas-ignore="true">
+                <h2>Reconciliation Ledger</h2>
+              </div>
+
+              <div class="toolbar-cluster">
+                <!-- Document Level Metadata (Date and Reference) -->
+                <div class="meta-container">
+                  <label class="ref-container">
+                    <span class="ref-label">Date</span>
+                    <input type="date" id="docDateInput" class="ref-input">
+                  </label>
+                  <label class="ref-container">
+                    <span class="ref-label">Ref</span>
+                    <input type="text" id="referenceInput" placeholder="Reference no." class="ref-input">
+                  </label>
+                </div>
+
+                <div class="table-actions" data-html2canvas-ignore="true">
+                  <button id="narrationUndoBtn" class="btn btn-ghost btn-sm undo-tab-btn" title="Undo last action (Ctrl+Z)" disabled>
+                    <i data-lucide="undo-2"></i>
+                    <span>Undo</span>
+                  </button>
+                  <button id="resetTableBtn" class="btn btn-ghost btn-sm btn-subtle-danger" title="Reset manual entries & metadata">
+                    <i data-lucide="rotate-ccw"></i>
+                    <span>Reset</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Ledger Spreadsheet Grid -->
+            <div class="table-responsive">
+              <table class="ledger-table" id="reconciliationTable">
+                <thead>
+                  <tr>
+                    <th class="col-num-th" title="Click or drag row numbers to select rows">#</th>
+                    <th class="col-narration-th" data-col-idx="1">Narration</th>
+                    <th class="col-val-th" data-col-idx="2">1</th>
+                    <th class="col-val-th" data-col-idx="3">2</th>
+                    <th class="col-val-th" data-col-idx="4">3</th>
+                    <th class="col-res-th" data-col-idx="5">4</th>
+                    <th class="col-action-th no-capture-cell" data-html2canvas-ignore="true" aria-label="Actions"></th>
+                  </tr>
+                </thead>
+                <tbody id="tableBody">
+                  <!-- Dynamically populated rows (Reserved sub-sheets followed by manual entries) -->
+                </tbody>
+                <tfoot>
+                  <!-- Bottom Add Extra Row Action -->
+                  <tr class="add-row-tr no-copy-row" data-copy-ignore="true" data-html2canvas-ignore="true">
+                    <td colspan="7" class="no-capture-cell add-row-cell">
+                      <button id="addBottomRowBtn" class="add-row-inline-btn" type="button">
+                        <i data-lucide="plus"></i>
+                        <span>Add manual row</span>
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- Summary Rows aligned under Column 4 -->
+                  <tr class="summary-tr summary-first-tr" data-summary-row="true">
+                    <td colspan="5" class="summary-label-cell" data-col-idx="1">On Hand Stock</td>
+                    <td class="summary-value-cell" id="onHandStockVal" data-col-idx="5"></td>
+                    <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
+                  </tr>
+                  <tr class="summary-tr" data-summary-row="true">
+                    <td colspan="5" class="summary-label-cell" data-col-idx="1">Physical Stock</td>
+                    <td class="summary-value-cell input-cell" data-col-idx="5">
+                      <input type="text" inputmode="decimal" id="physicalStockInput" placeholder="0" class="summary-table-input">
+                    </td>
+                    <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
+                  </tr>
+                  <tr class="summary-tr summary-difference-tr" data-summary-row="true">
+                    <td colspan="5" class="summary-label-cell" data-col-idx="1">Difference</td>
+                    <td class="summary-value-cell" id="differenceVal" data-col-idx="5"></td>
+                    <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+
+          <!-- VIEW 2: Dynamic Sub-Tab View Panel -->
+          <section class="table-card view-panel hidden" id="subTabContentArea">
+            <div class="table-header-row subtab-header-row">
+              <div class="subtab-header-left">
+                <button id="subTabBackBtn" class="btn btn-ghost btn-sm back-to-narration-btn" title="Back to Reconciliation Ledger">
+                  <i data-lucide="arrow-left"></i>
+                  <span>Ledger</span>
+                </button>
+                <span class="header-v-divider" aria-hidden="true"></span>
+                <div class="subtab-title-wrapper">
+                  <div class="tab-title-edit-container">
+                    <h2 id="subTabTitleDisplay" class="subtab-title-text" title="Click to rename">Tab 1</h2>
+                    <input type="text" id="subTabTitleInput" class="subtab-title-input hidden" maxlength="35" placeholder="Sheet name...">
+                    <button id="editTabNameBtn" class="btn-icon-subtle" title="Rename sheet" aria-label="Rename sheet">
+                      <i data-lucide="pencil"></i>
+                    </button>
+                    <span id="subTabGroupBadge" class="subtab-group-badge badge-a">Group A</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="toolbar-cluster">
+                <div class="meta-container">
+                  <label class="ref-container">
+                    <span class="ref-label">Date</span>
+                    <input type="date" id="subTabDateInput" class="ref-input">
+                  </label>
+                </div>
+
+                <div class="table-actions" data-html2canvas-ignore="true">
+                  <button id="subTabUndoBtn" class="btn btn-ghost btn-sm undo-tab-btn" title="Undo last action (Ctrl+Z)" disabled>
+                    <i data-lucide="undo-2"></i>
+                    <span>Undo</span>
+                  </button>
+                  <button id="subTabCopyBtn" class="btn btn-outline btn-sm" title="Copy selected cells/rows (or all rows) for Excel (Ctrl+C)">
+                    <i data-lucide="copy"></i>
+                    <span>Copy</span>
+                  </button>
+                  <button id="subTabPasteBtn" class="btn btn-outline btn-sm" title="Paste from Excel / clipboard into active cell or rows (Ctrl+V)">
+                    <i data-lucide="clipboard-paste"></i>
+                    <span>Paste</span>
+                  </button>
+                  <button id="subTabAddRowBtn" class="btn btn-outline btn-sm">
+                    <i data-lucide="plus"></i>
+                    <span>Add Item</span>
+                  </button>
+                  <button id="subTabSaveBackupBtn" class="btn btn-primary btn-sm hidden" title="Save Column 3 Total & Net Loss to Monthly Backups">
+                    <i data-lucide="bookmark-check"></i>
+                    <span>Save Backup</span>
+                  </button>
+                  <button id="subTabResetBtn" class="btn btn-ghost btn-sm reset-tab-btn" title="Clear all rows in this sheet">
+                    <i data-lucide="rotate-ccw"></i>
+                    <span>Reset</span>
+                  </button>
+                  <button id="subTabDeleteTabBtn" class="btn btn-ghost btn-sm delete-tab-btn btn-icon-only" title="Delete this sheet" aria-label="Delete sheet">
+                    <i data-lucide="trash-2"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Metric Highlight Cards Area for Active Sub-Tab -->
+            <div id="subTabMetricsArea" class="subtab-metrics-container">
+              <!-- Dynamically populated metric cards -->
+            </div>
+
+            <!-- Active Sub-Tab Table -->
+            <div class="table-responsive">
+              <table class="ledger-table subtab-ledger-table" id="subTabTable">
+                <thead id="subTabTableHead">
+                  <!-- Dynamically populated according to tab group -->
+                </thead>
+                <tbody id="subTabTableBody">
+                  <!-- Dynamically populated rows -->
+                </tbody>
+                <tfoot id="subTabTableFoot">
+                  <!-- Dynamically populated footer calculations -->
+                </tfoot>
+              </table>
+            </div>
+
+            <!-- Bottom Add Row Action for Sub-Tabs -->
+            <div class="subtab-bottom-actions" data-html2canvas-ignore="true">
+              <button id="subTabBottomAddRowBtn" class="add-row-inline-btn subtab-add-inline-btn" type="button">
+                <i data-lucide="plus"></i>
+                <span>Add item</span>
               </button>
-              <div class="subtab-title-wrapper">
-                <div class="tab-title-edit-container">
-                  <h2 class="subtab-title-text">Monthly Backups</h2>
-                  <span class="subtab-group-badge badge-a">Group A</span>
+            </div>
+          </section>
+
+          <!-- VIEW 3: Group A Monthly Backups & Summary View -->
+          <section class="table-card view-panel hidden" id="backupsView">
+            <div class="table-header-row subtab-header-row">
+              <div class="subtab-header-left">
+                <button id="backupsBackBtn" class="btn btn-ghost btn-sm back-to-narration-btn" title="Back to Reconciliation Ledger">
+                  <i data-lucide="arrow-left"></i>
+                  <span>Ledger</span>
+                </button>
+                <span class="header-v-divider" aria-hidden="true"></span>
+                <div class="subtab-title-wrapper">
+                  <div class="tab-title-edit-container">
+                    <h2 class="subtab-title-text">Monthly Backups</h2>
+                    <span class="subtab-group-badge badge-a">Group A</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="toolbar-cluster">
+                <div class="meta-container">
+                  <label class="ref-container">
+                    <span class="ref-label">Period</span>
+                    <select id="backupMonthSelect" class="ref-input backup-month-select" title="Filter backups by month or custom date range"></select>
+                  </label>
+                  <div id="backupCustomDateRange" class="backup-custom-date-range hidden">
+                    <label class="ref-container">
+                      <span class="ref-label">From</span>
+                      <input type="date" id="backupFromDateInput" class="ref-input" title="Start date">
+                    </label>
+                    <label class="ref-container">
+                      <span class="ref-label">To</span>
+                      <input type="date" id="backupToDateInput" class="ref-input" title="End date">
+                    </label>
+                  </div>
+                </div>
+
+                <div class="table-actions" data-html2canvas-ignore="true">
+                  <button id="openManualBackupModalBtn" class="btn btn-primary btn-sm" title="Add a manual backup entry">
+                    <i data-lucide="plus"></i>
+                    <span>Manual Entry</span>
+                  </button>
                 </div>
               </div>
             </div>
 
-            <div class="meta-container">
-              <div class="ref-container">
-                <span class="ref-label">PERIOD:</span>
-                <select id="backupMonthSelect" class="ref-input backup-month-select" title="Filter backups by month or custom date range"></select>
+            <!-- Dynamic Group A Sub-Tabs Navigation inside Backups -->
+            <div id="backupSubTabsBar" class="backup-subtabs-bar" data-html2canvas-ignore="true">
+              <!-- Dynamically populated Group A sub-tabs -->
+            </div>
+
+            <!-- Monthly Grand Totals Metric Cards -->
+            <div id="backupMetricsArea" class="subtab-metrics-container">
+              <div class="metric-card">
+                <span class="metric-card-label">Active Sheet</span>
+                <span class="metric-card-val metric-card-text" id="backupActiveTabNameVal">—</span>
               </div>
-              <div id="backupCustomDateRange" class="backup-custom-date-range hidden">
-                <div class="ref-container">
-                  <span class="ref-label">FROM:</span>
-                  <input type="date" id="backupFromDateInput" class="ref-input" title="Start date">
-                </div>
-                <div class="ref-container">
-                  <span class="ref-label">TO:</span>
-                  <input type="date" id="backupToDateInput" class="ref-input" title="End date">
-                </div>
+              <div class="metric-card">
+                <span class="metric-card-label">Saved Entries</span>
+                <span class="metric-card-val" id="backupEntryCountVal">0</span>
+              </div>
+              <div class="metric-card highlight">
+                <span class="metric-card-label">Column 3 Total</span>
+                <span class="metric-card-val" id="backupGrandCol3Val">0</span>
+              </div>
+              <div class="metric-card highlight loss-card">
+                <span class="metric-card-label">Net Loss Total</span>
+                <span class="metric-card-val" id="backupGrandLossVal">0</span>
               </div>
             </div>
 
-            <div class="table-actions" data-html2canvas-ignore="true">
-              <button id="openManualBackupModalBtn" class="btn btn-primary btn-sm" title="Add a manual backup entry">
-                <i data-lucide="plus-circle"></i>
-                <span>Manual Entry</span>
-              </button>
+            <!-- Backup Log Table -->
+            <div class="table-responsive">
+              <table class="ledger-table backup-ledger-table" id="backupLogTable">
+                <thead>
+                  <tr>
+                    <th class="col-num-th">#</th>
+                    <th class="col-backup-date-th">Date</th>
+                    <th class="col-backup-photos-th">Photos</th>
+                    <th class="col-val-th">Column 3 Total</th>
+                    <th class="col-val-th">Net Loss</th>
+                    <th class="col-backup-source-th">Source</th>
+                    <th class="col-action-th no-capture-cell" data-html2canvas-ignore="true" aria-label="Actions"></th>
+                  </tr>
+                </thead>
+                <tbody id="backupLogTableBody">
+                  <!-- Dynamically populated chronological backup rows -->
+                </tbody>
+                <tfoot id="backupLogTableFoot">
+                  <tr class="summary-tr backup-grand-total-tr">
+                    <td colspan="3" class="summary-label-cell summary-label-left">Monthly Grand Total</td>
+                    <td class="summary-value-cell summary-accent-val" id="backupFootCol3Total">0</td>
+                    <td class="summary-value-cell summary-loss-val" id="backupFootNetLossTotal">0</td>
+                    <td class="summary-value-cell"></td>
+                    <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
+                  </tr>
+                </tfoot>
+              </table>
             </div>
-          </div>
+          </section>
 
-          <!-- Dynamic Group A Sub-Tabs Navigation inside Backups -->
-          <div id="backupSubTabsBar" class="backup-subtabs-bar" data-html2canvas-ignore="true">
-            <!-- Dynamically populated Group A sub-tabs -->
-          </div>
+        </main>
 
-          <!-- Monthly Grand Totals Metric Cards -->
-          <div id="backupMetricsArea" class="subtab-metrics-container">
-            <div class="metric-card">
-              <span class="metric-card-label">Active Backup Tab</span>
-              <span class="metric-card-val" id="backupActiveTabNameVal">—</span>
-            </div>
-            <div class="metric-card">
-              <span class="metric-card-label">Saved Entries</span>
-              <span class="metric-card-val" id="backupEntryCountVal">0</span>
-            </div>
-            <div class="metric-card highlight">
-              <span class="metric-card-label">Grand Total (Column 3)</span>
-              <span class="metric-card-val" id="backupGrandCol3Val">0</span>
-            </div>
-            <div class="metric-card highlight loss-card">
-              <span class="metric-card-label">Grand Total (Net Loss)</span>
-              <span class="metric-card-val" id="backupGrandLossVal">0</span>
-            </div>
-          </div>
-
-          <!-- Backup Log Table -->
-          <div class="table-responsive">
-            <table class="ledger-table backup-ledger-table" id="backupLogTable">
-              <thead>
-                <tr>
-                  <th class="col-num-th">No.</th>
-                  <th class="col-backup-date-th">Date</th>
-                  <th class="col-backup-photos-th">Photos</th>
-                  <th class="col-val-th">Column 3 Total</th>
-                  <th class="col-val-th">Net Loss</th>
-                  <th style="width: 110px; text-align: center;">Source</th>
-                  <th class="col-action-th no-capture-cell" data-html2canvas-ignore="true">Action</th>
-                </tr>
-              </thead>
-              <tbody id="backupLogTableBody">
-                <!-- Dynamically populated chronological backup rows -->
-              </tbody>
-              <tfoot id="backupLogTableFoot">
-                <tr class="summary-tr" style="background-color: rgba(214, 107, 48, 0.06);">
-                  <td colspan="3" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">MONTHLY GRAND TOTAL</td>
-                  <td class="summary-value-cell" id="backupFootCol3Total" style="text-align: right; font-weight: 800; color: var(--primary-color);">0</td>
-                  <td class="summary-value-cell" id="backupFootNetLossTotal" style="text-align: right; font-weight: 900; color: #c2410c;">0</td>
-                  <td class="summary-value-cell"></td>
-                  <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
-
-      </main>
-
+      </div>
     </div>
 
-    <!-- Sticky Row Color Selection Dock (Right Side of Screen) -->
-    <aside class="sticky-color-panel" id="stickyColorPanel" data-html2canvas-ignore="true" aria-label="Row Color Selection Panel">
+    <!-- Contextual Row Selection & Action Bar (Appears when rows are selected via # column) -->
+    <aside class="sticky-color-panel" id="stickyColorPanel" data-html2canvas-ignore="true" aria-label="Row Selection Toolbar">
       <div class="sticky-panel-header">
-        <i data-lucide="palette" class="sticky-palette-icon"></i>
-        <span class="sticky-panel-title">Color</span>
         <span class="sticky-selection-badge hidden" id="stickySelectionBadge">0</span>
       </div>
 
-      <div class="sticky-swatches-col">
-        <button type="button" class="sticky-swatch-btn swatch-peach" data-shade="peach" title="Warm Peach" aria-label="Warm Peach">
-          <span class="swatch-tooltip">Warm Peach</span>
-        </button>
-        <button type="button" class="sticky-swatch-btn swatch-mint" data-shade="mint" title="Mint Sage" aria-label="Mint Sage">
-          <span class="swatch-tooltip">Mint Sage</span>
-        </button>
-        <button type="button" class="sticky-swatch-btn swatch-periwinkle" data-shade="periwinkle" title="Soft Periwinkle" aria-label="Soft Periwinkle">
-          <span class="swatch-tooltip">Soft Periwinkle</span>
-        </button>
-        <button type="button" class="sticky-swatch-btn swatch-rose" data-shade="rose" title="Rose Blush" aria-label="Rose Blush">
-          <span class="swatch-tooltip">Rose Blush</span>
-        </button>
+      <div id="stickyColorControlsWrap" class="sticky-color-controls-wrap">
+        <div class="sticky-panel-divider"></div>
+
+        <div class="sticky-swatches-col">
+          <button type="button" class="sticky-swatch-btn swatch-peach" data-shade="peach" title="Warm Amber" aria-label="Warm Amber"></button>
+          <button type="button" class="sticky-swatch-btn swatch-mint" data-shade="mint" title="Soft Sage" aria-label="Soft Sage"></button>
+          <button type="button" class="sticky-swatch-btn swatch-periwinkle" data-shade="periwinkle" title="Soft Indigo" aria-label="Soft Indigo"></button>
+          <button type="button" class="sticky-swatch-btn swatch-rose" data-shade="rose" title="Soft Rose" aria-label="Soft Rose"></button>
+        </div>
+
+        <div class="sticky-panel-divider"></div>
+
+        <div class="sticky-actions-col">
+          <button type="button" class="sticky-action-btn sticky-reset-btn" id="stickyResetSelectedBtn" title="Clear highlight on selected rows" aria-label="Clear Selected">
+            <i data-lucide="eraser"></i>
+            <span>Clear</span>
+          </button>
+          <button type="button" class="sticky-action-btn sticky-reset-all-btn" id="stickyResetAllBtn" title="Clear all row highlights in current sheet" aria-label="Clear All Highlights">
+            <i data-lucide="rotate-ccw"></i>
+            <span>Clear All</span>
+          </button>
+        </div>
       </div>
 
       <div class="sticky-panel-divider"></div>
 
-      <div class="sticky-actions-col">
-        <button type="button" class="sticky-action-btn sticky-reset-btn" id="stickyResetSelectedBtn" title="Reset selected rows to default theme" aria-label="Reset Selected Rows">
-          <i data-lucide="undo-2"></i>
-          <span class="action-tooltip">Reset Selected</span>
-        </button>
-        <button type="button" class="sticky-action-btn sticky-reset-all-btn" id="stickyResetAllBtn" title="Reset all rows in sheet to default theme" aria-label="Reset All Rows to Default">
-          <i data-lucide="rotate-ccw"></i>
-          <span class="action-tooltip">Reset All Rows</span>
-        </button>
-      </div>
+      <button type="button" class="sticky-action-btn sticky-copy-btn" id="stickyCopySelectedBtn" title="Copy selected row(s) for Excel (Ctrl+C)">
+        <i data-lucide="copy"></i>
+        <span>Copy</span>
+      </button>
+
+      <button type="button" class="sticky-transfer-btn" id="stickyTransferSelectedBtn" title="Transfer selected row(s) to another sheet or Monthly Backups">
+        <i data-lucide="arrow-right-left"></i>
+        <span>Transfer</span>
+      </button>
     </aside>
 
     <!-- Toast Notification -->
-    <div id="toast" class="toast hidden">
-      <i data-lucide="check-circle" id="toastIcon"></i>
-      <span id="toastMessage">Action completed successfully</span>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite">
+      <i data-lucide="check-circle-2" id="toastIcon"></i>
+      <span id="toastMessage">Action completed</span>
     </div>
 
-    <!-- Generic Confirmation Modal (Delete Row, Reset Tab, Delete Tab, Reset Main) -->
+    <!-- Generic Confirmation Modal -->
     <div id="confirmModal" class="modal-overlay hidden" data-html2canvas-ignore="true">
-      <div class="modal-card">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
         <div class="modal-header">
           <div class="modal-icon warning" id="modalIconBox">
             <i data-lucide="alert-circle"></i>
@@ -416,9 +442,70 @@
       </div>
     </div>
 
+    <!-- Universal Row Transfer Modal (Sheets <-> Groups A/B/C <-> Monthly Backups) -->
+    <div id="transferModal" class="modal-overlay hidden" data-html2canvas-ignore="true">
+      <div class="modal-card transfer-modal-card" role="dialog" aria-modal="true" aria-labelledby="transferModalTitle">
+        <div class="modal-header">
+          <div class="modal-icon transfer-icon">
+            <i data-lucide="arrow-right-left"></i>
+          </div>
+          <div class="transfer-header-text">
+            <h3 id="transferModalTitle">Transfer Rows</h3>
+          </div>
+        </div>
+
+        <!-- Live From -> To Route Banner -->
+        <div class="transfer-route-banner">
+          <div class="transfer-route-endpoint">
+            <span class="transfer-route-kicker">From</span>
+            <span id="transferModalSourceBadge" class="transfer-route-name">Current Sheet</span>
+          </div>
+          <i data-lucide="arrow-right" class="transfer-route-arrow"></i>
+          <div class="transfer-route-endpoint to-endpoint">
+            <span class="transfer-route-kicker">To</span>
+            <span id="transferModalDestBadge" class="transfer-route-name is-pending">Choose below</span>
+          </div>
+        </div>
+
+        <!-- Step 1: Categorized Destination Picker -->
+        <div class="transfer-dest-section">
+          <span class="transfer-section-label">Where to transfer?</span>
+          <div id="transferDestinationsContainer" class="transfer-destinations-list">
+            <!-- Dynamically populated: Monthly Backups, Group A, Group B, Group C, Reconciliation -->
+          </div>
+        </div>
+
+        <!-- Extra Options when Destination is Monthly Backups -->
+        <div id="transferBackupOptionsBox" class="transfer-backup-options hidden">
+          <div class="transfer-backup-row">
+            <div class="form-field">
+              <label for="transferBackupDateInput">Backup Date</label>
+              <input type="date" id="transferBackupDateInput" class="form-input">
+            </div>
+            <div id="transferBackupCombineWrap" class="form-field hidden">
+              <label for="transferBackupSaveStyle">Multi-Row Backup Mode</label>
+              <select id="transferBackupSaveStyle" class="form-input">
+                <option value="combined">Combine into 1 backup entry</option>
+                <option value="separate">Save each row separately</option>
+              </select>
+            </div>
+          </div>
+          <div id="transferBackupPreviewText" class="transfer-backup-preview"></div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" id="cancelTransferModalBtn" class="btn btn-outline">Cancel</button>
+          <button type="button" id="confirmTransferModalBtn" class="btn btn-primary" disabled>
+            <i data-lucide="arrow-right-left"></i>
+            <span id="confirmTransferBtnLabel">Select a destination</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Manual Entry / Edit Backup Record Modal -->
     <div id="manualBackupModal" class="modal-overlay hidden" data-html2canvas-ignore="true">
-      <div class="modal-card manual-backup-modal-card">
+      <div class="modal-card manual-backup-modal-card" role="dialog" aria-modal="true" aria-labelledby="manualBackupModalTitle">
         <div class="modal-header">
           <div class="modal-icon backup-icon">
             <i data-lucide="calendar-plus"></i>
@@ -428,15 +515,15 @@
         <form id="manualBackupForm" class="manual-backup-form">
           <div class="form-field">
             <label for="manualBackupDateInput">Date</label>
-            <input type="date" id="manualBackupDateInput" class="ref-input" required>
+            <input type="date" id="manualBackupDateInput" class="form-input" required>
           </div>
           <div class="form-field">
             <label for="manualBackupCol3Input">Column 3 Total</label>
-            <input type="text" inputmode="decimal" id="manualBackupCol3Input" class="ref-input mono-input" placeholder="e.g. 12.450" required>
+            <input type="text" inputmode="decimal" id="manualBackupCol3Input" class="form-input mono-input" placeholder="e.g. 12.450" required>
           </div>
           <div class="form-field">
             <label for="manualBackupLossInput">Net Loss</label>
-            <input type="text" inputmode="decimal" id="manualBackupLossInput" class="ref-input mono-input" placeholder="e.g. 0.325" required>
+            <input type="text" inputmode="decimal" id="manualBackupLossInput" class="form-input mono-input" placeholder="e.g. 0.325" required>
           </div>
           <div class="modal-actions">
             <button type="button" id="cancelManualBackupBtn" class="btn btn-outline">Cancel</button>
@@ -455,14 +542,109 @@
       <div id="photoHoverPreviewCaption" class="photo-hover-caption hidden"></div>
     </div>
 
+    <!-- Photo Source Choice Modal (Group A Only: Upload File vs Capture from Camera) -->
+    <div id="photoSourceModal" class="modal-overlay hidden" data-html2canvas-ignore="true">
+      <div class="modal-card photo-source-modal-card" role="dialog" aria-modal="true" aria-labelledby="photoSourceModalTitle">
+        <div class="modal-header">
+          <div class="modal-icon crop-icon">
+            <i data-lucide="camera"></i>
+          </div>
+          <div>
+            <h3 id="photoSourceModalTitle">Add Item Photo</h3>
+            <p class="photo-source-sub">Choose how to add a photo for this Group A item</p>
+          </div>
+        </div>
+        <div class="photo-source-grid">
+          <button type="button" id="chooseUploadPhotoBtn" class="photo-source-option">
+            <div class="photo-source-opt-icon upload-opt">
+              <i data-lucide="upload"></i>
+            </div>
+            <div class="photo-source-opt-text">
+              <strong>Upload Photo</strong>
+              <span>Choose an image from your device</span>
+            </div>
+          </button>
+          <button type="button" id="chooseCameraPhotoBtn" class="photo-source-option">
+            <div class="photo-source-opt-icon camera-opt">
+              <i data-lucide="video"></i>
+            </div>
+            <div class="photo-source-opt-text">
+              <strong>Capture from Camera</strong>
+              <span>Take a photo with your webcam</span>
+            </div>
+          </button>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="cancelPhotoSourceBtn" class="btn btn-outline">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Direct Webcam / Laptop Camera Capture Modal (Group A Only) -->
+    <div id="cameraCaptureModal" class="modal-overlay hidden" data-html2canvas-ignore="true">
+      <div class="modal-card camera-capture-modal-card" role="dialog" aria-modal="true" aria-labelledby="cameraCaptureModalTitle">
+        <div class="modal-header camera-modal-header">
+          <div class="modal-header-left">
+            <div class="modal-icon crop-icon">
+              <i data-lucide="video"></i>
+            </div>
+            <h3 id="cameraCaptureModalTitle">Camera Capture</h3>
+          </div>
+          <select id="cameraDeviceSelect" class="form-input camera-device-select hidden" title="Select Camera"></select>
+        </div>
+
+        <div class="camera-stage">
+          <video id="cameraVideoPreview" autoplay playsinline muted></video>
+          <img id="cameraCapturedPreview" class="hidden" src="" alt="Captured item photo">
+          <canvas id="cameraSnapCanvas" class="hidden"></canvas>
+          <div id="cameraErrorBox" class="camera-error-box hidden">
+            <i data-lucide="video-off"></i>
+            <p id="cameraErrorText">Unable to access camera. Please allow camera permission or upload a file.</p>
+            <button type="button" id="cameraFallbackUploadBtn" class="btn btn-primary btn-sm">
+              <i data-lucide="upload"></i>
+              <span>Upload Photo Instead</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="modal-actions camera-modal-actions">
+          <button type="button" id="cancelCameraCaptureBtn" class="btn btn-outline">Cancel</button>
+
+          <!-- Live Camera Controls -->
+          <div id="cameraLiveControls" class="camera-control-group">
+            <button type="button" id="cameraSnapBtn" class="btn btn-primary">
+              <i data-lucide="camera"></i>
+              <span>Capture Photo</span>
+            </button>
+          </div>
+
+          <!-- Post-Capture Review Controls -->
+          <div id="cameraReviewControls" class="camera-control-group hidden">
+            <button type="button" id="cameraRetakeBtn" class="btn btn-outline">
+              <i data-lucide="refresh-cw"></i>
+              <span>Retake</span>
+            </button>
+            <button type="button" id="cameraCopyBtn" class="btn btn-secondary" title="Copy captured photo to clipboard">
+              <i data-lucide="copy"></i>
+              <span>Copy</span>
+            </button>
+            <button type="button" id="cameraUseCropBtn" class="btn btn-primary">
+              <i data-lucide="crop"></i>
+              <span>Crop &amp; Edit</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Photo Crop & Upload Modal -->
     <div id="photoCropModal" class="modal-overlay hidden" data-html2canvas-ignore="true">
-      <div class="modal-card photo-crop-modal-card">
+      <div class="modal-card photo-crop-modal-card" role="dialog" aria-modal="true">
         <div class="modal-header">
           <div class="modal-icon crop-icon">
             <i data-lucide="crop"></i>
           </div>
-          <h3>Crop &amp; Upload Item Photo</h3>
+          <h3>Crop Item Photo</h3>
         </div>
         <div class="photo-crop-stage">
           <img id="photoCropImage" src="" alt="Crop preview">
@@ -487,6 +669,12 @@
             <button type="button" class="btn btn-outline btn-xs" id="cropZoomOutBtn" title="Zoom Out">
               <i data-lucide="zoom-out"></i>
             </button>
+            <button type="button" class="btn btn-outline btn-xs" id="cropFlipHBtn" title="Flip Horizontal">
+              <i data-lucide="flip-horizontal-2"></i>
+            </button>
+            <button type="button" class="btn btn-outline btn-xs" id="cropFlipVBtn" title="Flip Vertical">
+              <i data-lucide="flip-vertical-2"></i>
+            </button>
             <button type="button" class="btn btn-outline btn-xs" id="cropResetBtn" title="Reset Crop">
               <i data-lucide="refresh-cw"></i>
             </button>
@@ -494,9 +682,13 @@
         </div>
         <div class="modal-actions">
           <button type="button" id="cancelPhotoCropBtn" class="btn btn-outline">Cancel</button>
+          <button type="button" id="cropCopyBtn" class="btn btn-secondary" title="Copy cropped photo to clipboard">
+            <i data-lucide="copy"></i>
+            <span>Copy</span>
+          </button>
           <button type="button" id="savePhotoCropBtn" class="btn btn-primary">
             <i data-lucide="check"></i>
-            <span>Crop &amp; Save</span>
+            <span>Save Photo</span>
           </button>
         </div>
       </div>
