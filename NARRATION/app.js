@@ -1135,6 +1135,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // --- Lucide Icons Refresh Helper ---
+  function sanitizeImageDataUrl(url) {
+    if (typeof url !== 'string') return '';
+    if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(url)) {
+      return url;
+    }
+    return '';
+  }
+
+  const buttonOrigNodesMap = new WeakMap();
+
   function refreshIcons(container = document) {
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
       window.lucide.createIcons({ root: container });
@@ -1685,44 +1695,62 @@ document.addEventListener('DOMContentLoaded', () => {
               <span class="row-drag-handle narration-group-b-drag" draggable="true" title="Drag to rearrange Group B tab in reconciliation" data-html2canvas-ignore="true">
                 <i data-lucide="grip-vertical"></i>
               </span>` : ''}
-            <span class="row-num-text">${rowNum}</span>
+            <span class="row-num-text"></span>
           </div>
         </td>
         <td data-label="NARRATION" data-col-idx="1">
           <div class="reserved-narration-cell">
-            <textarea class="cell-textarea col-narration" rows="1" placeholder="${cfg.defaultName}...">${tabName}</textarea>
+            <textarea class="cell-textarea col-narration" rows="1"></textarea>
           </div>
         </td>
         <td data-label="1" data-col-idx="2">
-          <input type="text" class="cell-input col-1 reserved-input" readonly tabindex="-1" value="—" title="Calculated in ${tabName} (Group ${cfg.group})">
+          <input type="text" class="cell-input col-1 reserved-input" readonly tabindex="-1" value="—">
         </td>
         <td data-label="2" data-col-idx="3">
-          <input type="text" class="cell-input col-2 reserved-input" readonly tabindex="-1" value="—" title="Calculated in ${tabName} (Group ${cfg.group})">
+          <input type="text" class="cell-input col-2 reserved-input" readonly tabindex="-1" value="—">
         </td>
         <td data-label="3" data-col-idx="4">
-          <input type="text" class="cell-input col-3 reserved-input" readonly tabindex="-1" value="—" title="Calculated in ${tabName} (Group ${cfg.group})">
+          <input type="text" class="cell-input col-3 reserved-input" readonly tabindex="-1" value="—">
         </td>
-        <td class="computed-cell col-4-display reserved-col-4" data-label="4" data-col-idx="5" title="Auto-calculated from ${tabName}"></td>
+        <td class="computed-cell col-4-display reserved-col-4" data-label="4" data-col-idx="5"></td>
         <td class="no-capture-cell" data-html2canvas-ignore="true">
           <div class="row-actions-cell">
-            <button type="button" class="row-palette-btn narration-palette-btn" data-tab-id="${tabId}" title="Highlight row">
+            <button type="button" class="row-palette-btn narration-palette-btn" title="Highlight row">
               <i data-lucide="palette"></i>
             </button>
-            <button type="button" class="reserved-remove-btn" data-tab-id="${tabId}" title="Delete ${tabName}">
+            <button type="button" class="reserved-remove-btn">
               <i data-lucide="trash-2"></i>
             </button>
-            <button type="button" class="row-transfer-btn reserved-transfer-btn" data-tab-id="${tabId}" title="Transfer ${tabName} data">
+            <button type="button" class="row-transfer-btn reserved-transfer-btn">
               <i data-lucide="arrow-right-left"></i>
             </button>
-            <button type="button" class="reserved-jump-btn" data-jump-tab="${tabId}" title="Open ${tabName}">
+            <button type="button" class="reserved-jump-btn">
               <i data-lucide="arrow-up-right"></i>
             </button>
           </div>
         </td>
       `;
 
-      // Allow editing Narration column to rename the tab
+      tr.querySelector('.row-num-text').textContent = String(rowNum);
       const narrationInput = tr.querySelector('.col-narration');
+      narrationInput.placeholder = `${cfg.defaultName}...`;
+      narrationInput.value = tabName;
+      tr.querySelectorAll('.reserved-input').forEach(inp => {
+        inp.title = `Calculated in ${tabName} (Group ${cfg.group})`;
+      });
+      tr.querySelector('.reserved-col-4').title = `Auto-calculated from ${tabName}`;
+      tr.querySelector('.narration-palette-btn').setAttribute('data-tab-id', tabId);
+      const remBtn = tr.querySelector('.reserved-remove-btn');
+      remBtn.setAttribute('data-tab-id', tabId);
+      remBtn.title = `Delete ${tabName}`;
+      const trfBtn = tr.querySelector('.reserved-transfer-btn');
+      trfBtn.setAttribute('data-tab-id', tabId);
+      trfBtn.title = `Transfer ${tabName} data`;
+      const jmpBtn = tr.querySelector('.reserved-jump-btn');
+      jmpBtn.setAttribute('data-jump-tab', tabId);
+      jmpBtn.title = `Open ${tabName}`;
+
+      // Allow editing Narration column to rename the tab
       narrationInput.addEventListener('input', () => {
         narrationInput.style.height = 'auto';
         narrationInput.style.height = (narrationInput.scrollHeight + 2) + 'px';
@@ -1842,16 +1870,16 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
       </td>
       <td data-label="NARRATION" data-col-idx="1">
-        <textarea class="cell-textarea col-narration" placeholder="Enter narration..." rows="1">${data.narration || ''}</textarea>
+        <textarea class="cell-textarea col-narration" placeholder="Enter narration..." rows="1"></textarea>
       </td>
       <td data-label="1" data-col-idx="2">
-        <input type="text" inputmode="decimal" class="cell-input col-1" placeholder="" value="${c1Val}">
+        <input type="text" inputmode="decimal" class="cell-input col-1" placeholder="">
       </td>
       <td data-label="2" data-col-idx="3">
-        <input type="text" inputmode="decimal" class="cell-input col-2" placeholder="" value="${c2Val}">
+        <input type="text" inputmode="decimal" class="cell-input col-2" placeholder="">
       </td>
       <td data-label="3" data-col-idx="4">
-        <input type="text" inputmode="decimal" class="cell-input col-3" placeholder="" value="${c3Val}">
+        <input type="text" inputmode="decimal" class="cell-input col-3" placeholder="">
       </td>
       <td class="computed-cell col-4-display" data-label="4" data-col-idx="5"></td>
       <td class="no-capture-cell" style="text-align: center;" data-html2canvas-ignore="true">
@@ -1868,6 +1896,11 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
       </td>
     `;
+
+    tr.querySelector('.col-narration').value = data.narration || '';
+    tr.querySelector('.col-1').value = c1Val;
+    tr.querySelector('.col-2').value = c2Val;
+    tr.querySelector('.col-3').value = c3Val;
 
     // Event listeners
     const numInputs = tr.querySelectorAll('.cell-input.col-1, .cell-input.col-2, .cell-input.col-3');
@@ -2120,7 +2153,7 @@ document.addEventListener('DOMContentLoaded', () => {
               <span class="row-drag-handle subtab-drag-handle" draggable="true" title="Drag to rearrange item" data-html2canvas-ignore="true">
                 <i data-lucide="grip-vertical"></i>
               </span>` : ''}
-            <span class="row-num-text">${idx + 1}</span>
+            <span class="row-num-text"></span>
           </div>
         </td>
       `;
@@ -2128,13 +2161,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const actionsHtml = `
         <td class="no-capture-cell" style="text-align: center;" data-html2canvas-ignore="true">
           <div class="row-actions-cell">
-            <button type="button" class="row-palette-btn subtab-palette-btn" data-row-index="${idx}" title="Change row color">
+            <button type="button" class="row-palette-btn subtab-palette-btn" title="Change row color">
               <i data-lucide="palette"></i>
             </button>
-            <button type="button" class="delete-row-btn subtab-delete-row-btn" data-row-index="${idx}" title="Delete Row">
+            <button type="button" class="delete-row-btn subtab-delete-row-btn" title="Delete Row">
               <i data-lucide="trash-2"></i>
             </button>
-            <button type="button" class="row-transfer-btn subtab-transfer-btn" data-row-index="${idx}" title="Transfer Row">
+            <button type="button" class="row-transfer-btn subtab-transfer-btn" title="Transfer Row">
               <i data-lucide="arrow-right-left"></i>
             </button>
           </div>
@@ -2147,12 +2180,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (cfg.group === 'A') {
         const photoId = r.photoId || '';
-        const photoSrc = photoId ? (itemPhotosCache[photoId] || '') : '';
+        const photoSrc = photoId ? sanitizeImageDataUrl(itemPhotosCache[photoId] || '') : '';
         const hasValidPhoto = Boolean(photoId && photoSrc);
         const photoCellHtml = hasValidPhoto
           ? `<div class="photo-cell-inner">
-               <div class="photo-thumb-wrap" data-photo-id="${photoId}" title="Hover to preview • Click to replace/crop">
-                 <img class="photo-thumb-img" data-photo-id="${photoId}" src="${photoSrc}" alt="Item photo">
+               <div class="photo-thumb-wrap" title="Hover to preview • Click to replace/crop">
+                 <img class="photo-thumb-img" alt="Item photo">
                  <button type="button" class="photo-remove-btn" title="Remove photo" aria-label="Remove photo">&times;</button>
                </div>
              </div>`
@@ -2165,70 +2198,87 @@ document.addEventListener('DOMContentLoaded', () => {
         tr.innerHTML = `
           ${rowNumHtml}
           <td data-col-idx="1">
-            <textarea class="cell-textarea subtab-col-1" rows="1" placeholder="Item description...">${r.col1 || ''}</textarea>
+            <textarea class="cell-textarea subtab-col-1" rows="1" placeholder="Item description..."></textarea>
           </td>
           <td class="subtab-photo-cell">
             ${photoCellHtml}
           </td>
           <td data-col-idx="2">
-            <input type="text" inputmode="decimal" class="cell-input subtab-col-2" placeholder="" value="${col2Val}">
+            <input type="text" inputmode="decimal" class="cell-input subtab-col-2" placeholder="">
           </td>
           <td data-col-idx="3">
-            <input type="text" inputmode="decimal" class="cell-input subtab-col-3" placeholder="" value="${col3Val}">
+            <input type="text" inputmode="decimal" class="cell-input subtab-col-3" placeholder="">
           </td>
           <td data-col-idx="4">
-            <input type="text" inputmode="decimal" class="cell-input subtab-col-4" placeholder="" value="${col4Val}">
+            <input type="text" inputmode="decimal" class="cell-input subtab-col-4" placeholder="">
           </td>
           ${actionsHtml}
         `;
+        if (hasValidPhoto) {
+          const thumbWrap = tr.querySelector('.photo-thumb-wrap');
+          const thumbImg = tr.querySelector('.photo-thumb-img');
+          if (thumbWrap) thumbWrap.setAttribute('data-photo-id', photoId);
+          if (thumbImg) {
+            thumbImg.setAttribute('data-photo-id', photoId);
+            thumbImg.src = photoSrc;
+          }
+        }
       } else if (cfg.group === 'B') {
         tr.innerHTML = `
           ${rowNumHtml}
           <td data-col-idx="1">
-            <textarea class="cell-textarea subtab-col-1" rows="1" placeholder="Item description...">${r.col1 || ''}</textarea>
+            <textarea class="cell-textarea subtab-col-1" rows="1" placeholder="Item description..."></textarea>
           </td>
           <td data-col-idx="2">
-            <input type="text" inputmode="decimal" class="cell-input subtab-col-2" placeholder="" value="${col2Val}">
+            <input type="text" inputmode="decimal" class="cell-input subtab-col-2" placeholder="">
           </td>
           <td data-col-idx="3">
-            <input type="text" inputmode="decimal" class="cell-input subtab-col-3" placeholder="" value="${col3Val}">
+            <input type="text" inputmode="decimal" class="cell-input subtab-col-3" placeholder="">
           </td>
           <td data-col-idx="4">
-            <input type="text" inputmode="decimal" class="cell-input subtab-col-4" placeholder="" value="${col4Val}">
+            <input type="text" inputmode="decimal" class="cell-input subtab-col-4" placeholder="">
           </td>
           ${actionsHtml}
         `;
       } else if (cfg.group === 'C') {
+        tr.innerHTML = `
+          ${rowNumHtml}
+          <td data-col-idx="1">
+            <textarea class="cell-textarea subtab-col-1" rows="1" placeholder="Item description..."></textarea>
+          </td>
+          <td data-col-idx="2">
+            <input type="text" inputmode="decimal" class="cell-input subtab-col-2" placeholder="">
+          </td>
+          <td data-col-idx="3">
+            <input type="text" inputmode="decimal" class="cell-input subtab-col-3" placeholder="">
+          </td>
+          <td class="computed-cell subtab-col-diff" data-col-idx="4"></td>
+          ${actionsHtml}
+        `;
         let rowDiffFormatted = '';
         if (r.col2 !== '' || r.col3 !== '') {
           const a = cleanFloat(r.col2);
           const b = cleanFloat(r.col3);
           rowDiffFormatted = formatExact(a - b);
         }
-
-        tr.innerHTML = `
-          ${rowNumHtml}
-          <td data-col-idx="1">
-            <textarea class="cell-textarea subtab-col-1" rows="1" placeholder="Item description...">${r.col1 || ''}</textarea>
-          </td>
-          <td data-col-idx="2">
-            <input type="text" inputmode="decimal" class="cell-input subtab-col-2" placeholder="" value="${col2Val}">
-          </td>
-          <td data-col-idx="3">
-            <input type="text" inputmode="decimal" class="cell-input subtab-col-3" placeholder="" value="${col3Val}">
-          </td>
-          <td class="computed-cell subtab-col-diff" data-col-idx="4">
-            ${rowDiffFormatted}
-          </td>
-          ${actionsHtml}
-        `;
+        const diffCell = tr.querySelector('.subtab-col-diff');
+        if (diffCell) diffCell.textContent = rowDiffFormatted;
       }
+
+      tr.querySelector('.row-num-text').textContent = String(idx + 1);
+      tr.querySelectorAll('.subtab-palette-btn, .subtab-delete-row-btn, .subtab-transfer-btn').forEach(b => {
+        b.setAttribute('data-row-index', String(idx));
+      });
 
       // Input event listeners
       const col1Input = tr.querySelector('.subtab-col-1');
       const col2Input = tr.querySelector('.subtab-col-2');
       const col3Input = tr.querySelector('.subtab-col-3');
       const col4Input = tr.querySelector('.subtab-col-4');
+      if (col1Input) col1Input.value = r.col1 || '';
+      if (col2Input) col2Input.value = col2Val;
+      if (col3Input) col3Input.value = col3Val;
+      if (col4Input) col4Input.value = col4Val;
 
       const handleCellInput = () => {
         const existingPhotoId = state.tabsData[cfg.id][idx]?.photoId || '';
@@ -2671,15 +2721,19 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.className = `sidebar-tab-btn ${currentView === cfg.id ? 'active' : ''}`;
         btn.setAttribute('data-sidebar-id', cfg.id);
 
-        const valHtml = subResult.narrationOutput ? `<span class="sidebar-tab-val">${subResult.narrationOutput}</span>` : '';
-
         btn.innerHTML = `
           <div class="sidebar-tab-left">
             <span class="sidebar-dot"></span>
-            <span class="sidebar-tab-name">${meta.name}</span>
+            <span class="sidebar-tab-name"></span>
           </div>
-          ${valHtml}
         `;
+        btn.querySelector('.sidebar-tab-name').textContent = meta.name;
+        if (subResult.narrationOutput) {
+          const valSpan = document.createElement('span');
+          valSpan.className = 'sidebar-tab-val';
+          valSpan.textContent = subResult.narrationOutput;
+          btn.appendChild(valSpan);
+        }
 
         btn.addEventListener('click', () => {
           switchView(cfg.id);
@@ -5061,7 +5115,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const isNumCol = (colKey !== 'col1');
         const val = isNumCol ? part.replace(/,/g, '').trim() : part.trim();
-        state.tabsData[tabId][rowIdx][colKey] = val;
+        const targetRow = state.tabsData[tabId][rowIdx];
+        switch (colKey) {
+          case 'col1': targetRow.col1 = val; break;
+          case 'col2': targetRow.col2 = val; break;
+          case 'col3': targetRow.col3 = val; break;
+          case 'col4': targetRow.col4 = val; break;
+        }
       });
     });
 
@@ -5300,23 +5360,29 @@ document.addEventListener('DOMContentLoaded', () => {
   function setButtonLoading(btn, isLoading, loadingText) {
     if (!btn) return;
     if (isLoading) {
-      if (!btn.dataset.origHtml) {
-        btn.dataset.origHtml = btn.innerHTML;
+      if (!buttonOrigNodesMap.has(btn)) {
+        buttonOrigNodesMap.set(btn, Array.from(btn.childNodes));
       }
       btn.disabled = true;
       btn.classList.add('is-loading');
+      btn.textContent = '';
+      const icon = document.createElement('i');
+      icon.setAttribute('data-lucide', 'loader-2');
+      icon.className = 'spin-icon';
+      btn.appendChild(icon);
       if (loadingText) {
-        btn.innerHTML = `<i data-lucide="loader-2" class="spin-icon"></i><span>${loadingText}</span>`;
-      } else {
-        btn.innerHTML = `<i data-lucide="loader-2" class="spin-icon"></i>`;
+        const span = document.createElement('span');
+        span.textContent = loadingText;
+        btn.appendChild(span);
       }
       refreshIcons(btn);
     } else {
       btn.disabled = false;
       btn.classList.remove('is-loading');
-      if (btn.dataset.origHtml) {
-        btn.innerHTML = btn.dataset.origHtml;
-        delete btn.dataset.origHtml;
+      const savedNodes = buttonOrigNodesMap.get(btn);
+      if (savedNodes) {
+        btn.replaceChildren(...savedNodes);
+        buttonOrigNodesMap.delete(btn);
         refreshIcons(btn);
       }
     }
@@ -5860,11 +5926,12 @@ document.addEventListener('DOMContentLoaded', () => {
               <button type="button" class="btn-icon delete-backup-btn" title="Delete Entry">
                 <i data-lucide="trash-2"></i>
               </button>
-              <button type="button" class="btn-icon row-transfer-btn backup-transfer-btn" data-backup-id="${entry.id}" title="Transfer Entry to Group / Sub-tab">
+              <button type="button" class="btn-icon row-transfer-btn backup-transfer-btn" title="Transfer Entry to Group / Sub-tab">
                 <i data-lucide="arrow-right-left"></i>
               </button>
             </div>
           `;
+          actionTd.querySelector('.backup-transfer-btn').setAttribute('data-backup-id', String(entry.id || ''));
 
           tr.appendChild(numTd);
           tr.appendChild(dateTd);

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'reliable-jewellery-v37';
+const CACHE_NAME = 'reliable-jewellery-v38';
 const ASSETS = [
     './',
     './index.html',
