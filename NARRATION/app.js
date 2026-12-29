@@ -91,22 +91,52 @@ document.addEventListener('DOMContentLoaded', () => {
     tabsData: {}  // { [tabId]: [ { col1, col2, col3, col4 } ] }
   };
 
+  function isSafePropKey(key) {
+    return typeof key === 'string' &&
+      key.length > 0 &&
+      key.length <= 80 &&
+      key !== '__proto__' &&
+      key !== 'constructor' &&
+      key !== 'prototype' &&
+      /^[a-zA-Z0-9_-]+$/.test(key);
+  }
+
+  function setSafeProp(obj, key, value) {
+    if (!obj || typeof obj !== 'object' || !isSafePropKey(key)) return;
+    Object.defineProperty(obj, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+
+  function getSafeProp(obj, key) {
+    if (!obj || typeof obj !== 'object' || !isSafePropKey(key)) return undefined;
+    return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+  }
+
+  function deleteSafeProp(obj, key) {
+    if (!obj || typeof obj !== 'object' || !isSafePropKey(key)) return;
+    Reflect.deleteProperty(obj, key);
+  }
+
   // Initialize Default Tab State
   function initDefaultTabsState() {
     tabsConfig.forEach(cfg => {
-      if (!state.tabsMeta[cfg.id]) {
-        state.tabsMeta[cfg.id] = {
+      if (!getSafeProp(state.tabsMeta, cfg.id)) {
+        setSafeProp(state.tabsMeta, cfg.id, {
           name: cfg.defaultName,
           date: new Date().toISOString().split('T')[0],
           group: cfg.group
-        };
+        });
       }
-      if (!state.tabsData[cfg.id]) {
-        state.tabsData[cfg.id] = [
+      if (!getSafeProp(state.tabsData, cfg.id)) {
+        setSafeProp(state.tabsData, cfg.id, [
           { col1: '', col2: '', col3: '', col4: '' },
           { col1: '', col2: '', col3: '', col4: '' },
           { col1: '', col2: '', col3: '', col4: '' }
-        ];
+        ]);
       }
     });
   }
@@ -334,7 +364,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!photoHoverPreview || !photoHoverPreviewImg) return;
     const dataUrl = itemPhotosCache[photoId];
     if (!dataUrl) return;
-    photoHoverPreviewImg.src = dataUrl;
+    const safeUrl = sanitizeImageDataUrl(dataUrl);
+    if (!safeUrl) return;
+    photoHoverPreviewImg.src = safeUrl;
     if (photoHoverPreviewCaption) {
       const cleanCaption = (captionText || '').trim();
       if (cleanCaption) {
@@ -646,7 +678,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       if (!file.type.startsWith('image/')) {
-        showToast('Please select a valid image file.', true);
+        showToast('Please select a valid image file.');
         return;
       }
       const reader = new FileReader();
@@ -864,8 +896,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function recordTabUndoState(tabId) {
     if (!tabId || !state.tabsData[tabId]) return;
-    if (!tabUndoStacks[tabId]) {
-      tabUndoStacks[tabId] = [];
+    if (!getSafeProp(tabUndoStacks, tabId)) {
+      setSafeProp(tabUndoStacks, tabId, []);
     }
     const snap = getTabSnapshot(tabId);
     if (!snap) return;
@@ -910,9 +942,9 @@ document.addEventListener('DOMContentLoaded', () => {
         delete r._undoPhotoDataUrl;
       }
     });
-    state.tabsData[tabId] = restoredRows;
+    setSafeProp(state.tabsData, tabId, restoredRows);
     if (previousState.meta) {
-      state.tabsMeta[tabId] = JSON.parse(JSON.stringify(previousState.meta));
+      setSafeProp(state.tabsMeta, tabId, JSON.parse(JSON.stringify(previousState.meta)));
     }
 
     // Invalidate tab calculations & re-render
@@ -1375,11 +1407,11 @@ document.addEventListener('DOMContentLoaded', () => {
         state.tabsConfig = tabsConfig;
 
         // Clean up metadata & data (and delete any stored photos from DB)
-        deletePhotosForRows(state.tabsData[tabId]);
-        delete state.tabsMeta[tabId];
-        delete state.tabsData[tabId];
-        delete tabUndoStacks[tabId];
-        delete subTabCache[tabId];
+        deletePhotosForRows(getSafeProp(state.tabsData, tabId));
+        deleteSafeProp(state.tabsMeta, tabId);
+        deleteSafeProp(state.tabsData, tabId);
+        deleteSafeProp(tabUndoStacks, tabId);
+        deleteSafeProp(subTabCache, tabId);
         dirtyTabs.delete(tabId);
 
         // Rebuild Narration reserved rows & sidebar
@@ -1542,7 +1574,7 @@ document.addEventListener('DOMContentLoaded', () => {
       };
     }
 
-    subTabCache[tabId] = result;
+    setSafeProp(subTabCache, tabId, result);
     dirtyTabs.delete(tabId);
     return result;
   }
@@ -1822,7 +1854,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const isAbove = e.clientY < rect.top + rect.height / 2;
 
           const movedTab = tabsConfig.splice(fromIdx, 1)[0];
-          let insertIdx = toIdx;
+          let insertIdx;
           if (fromIdx < toIdx) {
             insertIdx = isAbove ? toIdx - 1 : toIdx;
           } else {
@@ -2290,7 +2322,10 @@ document.addEventListener('DOMContentLoaded', () => {
           shade: tr.getAttribute('data-row-shade') || ''
         };
         if (existingPhotoId) updatedRow.photoId = existingPhotoId;
-        state.tabsData[cfg.id][idx] = updatedRow;
+        const tabRows = getSafeProp(state.tabsData, cfg.id);
+        if (Array.isArray(tabRows) && Number.isInteger(idx) && idx >= 0 && idx < tabRows.length) {
+          tabRows.splice(idx, 1, updatedRow);
+        }
 
         handleCellEditingActivity();
         invalidateSubTab(cfg.id);
@@ -2476,7 +2511,7 @@ document.addEventListener('DOMContentLoaded', () => {
           recordTabUndoState(cfg.id);
 
           const movedItem = tabData.splice(draggedSubTabRowIndex, 1)[0];
-          let newInsertIdx = targetIdx;
+          let newInsertIdx;
           if (draggedSubTabRowIndex < targetIdx) {
             newInsertIdx = isAbove ? targetIdx - 1 : targetIdx;
           } else {
@@ -2822,11 +2857,12 @@ document.addEventListener('DOMContentLoaded', () => {
   // --- Renaming Tabs (Global Sync) ---
 
   function renameTab(tabId, newName) {
-    if (!newName || !state.tabsMeta[tabId]) return;
-    if (state.tabsMeta[tabId].name === newName) return;
+    const meta = getSafeProp(state.tabsMeta, tabId);
+    if (!newName || !meta) return;
+    if (meta.name === newName) return;
 
     recordTabUndoState(tabId);
-    state.tabsMeta[tabId].name = newName;
+    meta.name = newName;
 
     // Update subtab header if active
     if (currentView === tabId) {
@@ -2887,7 +2923,8 @@ document.addEventListener('DOMContentLoaded', () => {
     subTabDateInput.addEventListener('input', () => {
       if (currentView.startsWith('tab')) {
         recordTabUndoState(currentView);
-        state.tabsMeta[currentView].date = subTabDateInput.value;
+        const meta = getSafeProp(state.tabsMeta, currentView);
+        if (meta) meta.date = subTabDateInput.value;
         saveStateAndSync();
       }
     });
@@ -2898,10 +2935,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!currentView.startsWith('tab')) return;
     const tabId = currentView;
     recordTabUndoState(tabId);
-    if (!state.tabsData[tabId]) {
-      state.tabsData[tabId] = [];
+    if (!getSafeProp(state.tabsData, tabId)) {
+      setSafeProp(state.tabsData, tabId, []);
     }
-    state.tabsData[tabId].push({ col1: '', col2: '', col3: '', col4: '' });
+    getSafeProp(state.tabsData, tabId).push({ col1: '', col2: '', col3: '', col4: '' });
     invalidateSubTab(tabId);
     renderActiveSubTabView();
     calculateReconciliation(true);
@@ -2941,12 +2978,12 @@ document.addEventListener('DOMContentLoaded', () => {
         `This action will clear all row entries in "${tabName}" without affecting other tabs or the main Narration sheet.`,
         () => {
           recordTabUndoState(currentView);
-          deletePhotosForRows(state.tabsData[currentView]);
-          state.tabsData[currentView] = [
+          deletePhotosForRows(getSafeProp(state.tabsData, currentView));
+          setSafeProp(state.tabsData, currentView, [
             { col1: '', col2: '', col3: '', col4: '' },
             { col1: '', col2: '', col3: '', col4: '' },
             { col1: '', col2: '', col3: '', col4: '' }
-          ];
+          ]);
           invalidateSubTab(currentView);
           renderActiveSubTabView();
           calculateReconciliation(true);
@@ -3189,7 +3226,8 @@ document.addEventListener('DOMContentLoaded', () => {
           Object.keys(remotePhotos).forEach(pId => {
             const entry = remotePhotos[pId];
             if (entry && entry.dataUrl) {
-              nextCache[pId] = entry.dataUrl;
+              const safeUrl = sanitizeImageDataUrl(entry.dataUrl);
+              if (safeUrl) setSafeProp(nextCache, pId, safeUrl);
             }
           });
           itemPhotosCache = nextCache;
@@ -3222,8 +3260,9 @@ document.addEventListener('DOMContentLoaded', () => {
               } else if (subTabTableBody) {
                 subTabTableBody.querySelectorAll('.photo-thumb-img[data-photo-id]').forEach(img => {
                   const pid = img.getAttribute('data-photo-id');
-                  if (pid && itemPhotosCache[pid] && img.src !== itemPhotosCache[pid]) {
-                    img.src = itemPhotosCache[pid];
+                  const safeUrl = pid ? sanitizeImageDataUrl(getSafeProp(itemPhotosCache, pid)) : '';
+                  if (safeUrl && img.src !== safeUrl) {
+                    img.src = safeUrl;
                   }
                 });
               }
@@ -3443,11 +3482,18 @@ document.addEventListener('DOMContentLoaded', () => {
     if (data.tabsMeta && typeof data.tabsMeta === 'object') {
       let anyRenamed = false;
       Object.keys(data.tabsMeta).forEach(tId => {
-        if (!state.tabsMeta[tId]) {
-          state.tabsMeta[tId] = data.tabsMeta[tId];
+        if (!isSafePropKey(tId)) return;
+        const incoming = data.tabsMeta[tId];
+        if (!incoming || typeof incoming !== 'object') return;
+        if (!getSafeProp(state.tabsMeta, tId)) {
+          setSafeProp(state.tabsMeta, tId, {
+            name: typeof incoming.name === 'string' ? incoming.name : '',
+            date: typeof incoming.date === 'string' ? incoming.date : '',
+            group: typeof incoming.group === 'string' ? incoming.group : 'A',
+            rowShade: typeof incoming.rowShade === 'string' ? incoming.rowShade : ''
+          });
           anyRenamed = true;
         } else {
-          const incoming = data.tabsMeta[tId];
           if (incoming.name && incoming.name !== state.tabsMeta[tId].name) {
             state.tabsMeta[tId].name = incoming.name;
             anyRenamed = true;
@@ -3483,7 +3529,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (tId !== currentView) {
           // Tab is not currently open: update in background
-          state.tabsData[tId] = incomingRows;
+          setSafeProp(state.tabsData, tId, incomingRows);
         } else {
           // Tab is currently open! Check if user is actively typing in a row
           const subRows = Array.from(subTabTableBody.querySelectorAll('tr'));
@@ -5071,8 +5117,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     recordTabUndoState(tabId);
 
-    if (!state.tabsData[tabId]) {
-      state.tabsData[tabId] = [];
+    if (!getSafeProp(state.tabsData, tabId)) {
+      setSafeProp(state.tabsData, tabId, []);
     }
 
     const colKeys = ['col1', 'col2', 'col3', 'col4'];
@@ -5231,8 +5277,9 @@ document.addEventListener('DOMContentLoaded', () => {
               const reservedIdx = parseInt(tr.getAttribute('data-reserved-row'), 10);
               if (!isNaN(reservedIdx) && tabsConfig[reservedIdx - 1]) {
                 const tabId = tabsConfig[reservedIdx - 1].id;
-                if (state.tabsMeta[tabId]) {
-                  state.tabsMeta[tabId].name = val;
+                const meta = getSafeProp(state.tabsMeta, tabId);
+                if (meta) {
+                  meta.name = val;
                   anyTabRenamed = true;
                 }
               }
@@ -5249,8 +5296,9 @@ document.addEventListener('DOMContentLoaded', () => {
               const reservedIdx = parseInt(tr.getAttribute('data-reserved-row'), 10);
               if (!isNaN(reservedIdx) && tabsConfig[reservedIdx - 1]) {
                 const tabId = tabsConfig[reservedIdx - 1].id;
-                if (state.tabsMeta[tabId]) {
-                  state.tabsMeta[tabId].name = val;
+                const meta = getSafeProp(state.tabsMeta, tabId);
+                if (meta) {
+                  meta.name = val;
                   anyTabRenamed = true;
                 }
               }
@@ -5619,7 +5667,7 @@ document.addEventListener('DOMContentLoaded', () => {
           itemName: (r.col1 || '').trim()
         }));
 
-      let syncPromise = Promise.resolve();
+      let syncPromise;
       if (mode === 'update' && targetEntryId) {
         const res = updateBackupRecord(currentView, targetEntryId, {
           date: dateVal,
@@ -5875,7 +5923,8 @@ document.addEventListener('DOMContentLoaded', () => {
               thumbDiv.className = 'backup-photo-thumb';
               thumbDiv.setAttribute('data-photo-id', p.photoId);
               const img = document.createElement('img');
-              img.src = itemPhotosCache[p.photoId];
+              const safeUrl = sanitizeImageDataUrl(getSafeProp(itemPhotosCache, p.photoId));
+              if (safeUrl) img.src = safeUrl;
               img.alt = p.itemName || 'Backup item photo';
               thumbDiv.appendChild(img);
 
@@ -6068,11 +6117,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const lossRaw = manualBackupLossInput?.value?.trim();
 
       if (!dateVal) {
-        showToast('Please select a date.', 'warning');
+        showToast('Please select a date.');
         return;
       }
       if (col3Raw === '' || isNaN(col3Raw) || lossRaw === '' || isNaN(lossRaw)) {
-        showToast('Please enter valid numeric values for Column 3 Total and Net Loss.', 'warning');
+        showToast('Please enter valid numeric values for Column 3 Total and Net Loss.');
         return;
       }
 
@@ -6084,7 +6133,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       setButtonLoading(saveManualBtn, true, 'Saving...');
 
-      let syncPromise = Promise.resolve();
+      let syncPromise;
       if (editingBackupEntryId) {
         const res = updateBackupRecord(activeBackupTabId, editingBackupEntryId, {
           date: dateVal,
@@ -6147,12 +6196,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function insertRowsIntoSubTab(destTabId, rowsToInsert) {
-    if (!state.tabsData[destTabId] || !Array.isArray(state.tabsData[destTabId])) {
-      state.tabsData[destTabId] = [];
+    if (!getSafeProp(state.tabsData, destTabId) || !Array.isArray(getSafeProp(state.tabsData, destTabId))) {
+      setSafeProp(state.tabsData, destTabId, []);
     }
-    const existing = state.tabsData[destTabId];
+    const existing = getSafeProp(state.tabsData, destTabId);
     if (existing.every(isSubTabRowBlank)) {
-      state.tabsData[destTabId] = rowsToInsert;
+      setSafeProp(state.tabsData, destTabId, rowsToInsert);
       return;
     }
     // Trim trailing completely blank placeholder rows before appending
