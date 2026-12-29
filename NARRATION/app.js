@@ -77,6 +77,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let draggedSubTabRowIndex = null;
   let lastSelectedNarrationRow = null;
   let lastSelectedSubTabRow = null;
+  let lastSelectedBackupRow = null;
 
   const state = {
     narration: {
@@ -135,6 +136,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const subTabTitleInput = document.getElementById('subTabTitleInput');
   const subTabDateInput = document.getElementById('subTabDateInput');
   const subTabUndoBtn = document.getElementById('subTabUndoBtn');
+  const subTabCopyBtn = document.getElementById('subTabCopyBtn');
+  const subTabPasteBtn = document.getElementById('subTabPasteBtn');
   const subTabAddRowBtn = document.getElementById('subTabAddRowBtn');
   const subTabSaveBackupBtn = document.getElementById('subTabSaveBackupBtn');
   const subTabBottomAddRowBtn = document.getElementById('subTabBottomAddRowBtn');
@@ -146,22 +149,47 @@ document.addEventListener('DOMContentLoaded', () => {
   const subTabTableBody = document.getElementById('subTabTableBody');
   const subTabTableFoot = document.getElementById('subTabTableFoot');
 
-  // Group A Item Photo Upload, Crop & Hover Preview Elements
+  // Group A Item Photo Upload, Camera Capture, Crop & Hover Preview Elements
   const itemPhotoFileInput = document.getElementById('itemPhotoFileInput');
   const photoHoverPreview = document.getElementById('photoHoverPreview');
   const photoHoverPreviewImg = document.getElementById('photoHoverPreviewImg');
   const photoHoverPreviewCaption = document.getElementById('photoHoverPreviewCaption');
+
+  const photoSourceModal = document.getElementById('photoSourceModal');
+  const chooseUploadPhotoBtn = document.getElementById('chooseUploadPhotoBtn');
+  const chooseCameraPhotoBtn = document.getElementById('chooseCameraPhotoBtn');
+  const cancelPhotoSourceBtn = document.getElementById('cancelPhotoSourceBtn');
+
+  const cameraCaptureModal = document.getElementById('cameraCaptureModal');
+  const cameraDeviceSelect = document.getElementById('cameraDeviceSelect');
+  const cameraVideoPreview = document.getElementById('cameraVideoPreview');
+  const cameraCapturedPreview = document.getElementById('cameraCapturedPreview');
+  const cameraSnapCanvas = document.getElementById('cameraSnapCanvas');
+  const cameraErrorBox = document.getElementById('cameraErrorBox');
+  const cameraErrorText = document.getElementById('cameraErrorText');
+  const cameraFallbackUploadBtn = document.getElementById('cameraFallbackUploadBtn');
+  const cancelCameraCaptureBtn = document.getElementById('cancelCameraCaptureBtn');
+  const cameraLiveControls = document.getElementById('cameraLiveControls');
+  const cameraSnapBtn = document.getElementById('cameraSnapBtn');
+  const cameraReviewControls = document.getElementById('cameraReviewControls');
+  const cameraRetakeBtn = document.getElementById('cameraRetakeBtn');
+  const cameraCopyBtn = document.getElementById('cameraCopyBtn');
+  const cameraUseCropBtn = document.getElementById('cameraUseCropBtn');
+
   const photoCropModal = document.getElementById('photoCropModal');
   const photoCropImage = document.getElementById('photoCropImage');
   const cancelPhotoCropBtn = document.getElementById('cancelPhotoCropBtn');
+  const cropCopyBtn = document.getElementById('cropCopyBtn');
   const savePhotoCropBtn = document.getElementById('savePhotoCropBtn');
   const cropRotateLeftBtn = document.getElementById('cropRotateLeftBtn');
   const cropRotateRightBtn = document.getElementById('cropRotateRightBtn');
   const cropZoomInBtn = document.getElementById('cropZoomInBtn');
   const cropZoomOutBtn = document.getElementById('cropZoomOutBtn');
+  const cropFlipHBtn = document.getElementById('cropFlipHBtn');
+  const cropFlipVBtn = document.getElementById('cropFlipVBtn');
   const cropResetBtn = document.getElementById('cropResetBtn');
 
-  // Photo Store & Cropper State
+  // Photo Store, Camera & Cropper State
   let itemPhotosCache = {};
   try {
     const savedPhotos = localStorage.getItem(STORAGE_KEYS.ITEM_PHOTOS);
@@ -173,8 +201,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   let firebasePhotosRef = null;
   let activeCropper = null;
+  let cropScaleX = 1;
+  let cropScaleY = 1;
   let pendingPhotoTarget = null; // { tabId, rowIndex }
   let pendingRawPhotoDataUrl = '';
+  let activeCameraStream = null;
+  let capturedCameraDataUrl = '';
 
   function persistItemPhotosToStorage() {
     try {
@@ -318,10 +350,175 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function openPhotoPickerForRow(tabId, rowIndex) {
-    if (!itemPhotoFileInput) return;
     pendingPhotoTarget = { tabId, rowIndex };
-    itemPhotoFileInput.value = '';
-    itemPhotoFileInput.click();
+    if (photoSourceModal) {
+      photoSourceModal.classList.remove('hidden');
+      refreshIcons(photoSourceModal);
+    } else if (itemPhotoFileInput) {
+      itemPhotoFileInput.value = '';
+      itemPhotoFileInput.click();
+    }
+  }
+
+  function closePhotoSourceModal(clearTarget = true) {
+    if (photoSourceModal) photoSourceModal.classList.add('hidden');
+    if (clearTarget) pendingPhotoTarget = null;
+  }
+
+  function stopCameraStream() {
+    if (activeCameraStream) {
+      activeCameraStream.getTracks().forEach(track => {
+        try { track.stop(); } catch (e) {}
+      });
+      activeCameraStream = null;
+    }
+    if (cameraVideoPreview) {
+      cameraVideoPreview.srcObject = null;
+    }
+  }
+
+  function setCameraMode(mode) {
+    // mode: 'live' | 'review' | 'error'
+    if (cameraVideoPreview) cameraVideoPreview.classList.toggle('hidden', mode !== 'live');
+    if (cameraCapturedPreview) cameraCapturedPreview.classList.toggle('hidden', mode !== 'review');
+    if (cameraErrorBox) cameraErrorBox.classList.toggle('hidden', mode !== 'error');
+    if (cameraLiveControls) cameraLiveControls.classList.toggle('hidden', mode !== 'live');
+    if (cameraReviewControls) cameraReviewControls.classList.toggle('hidden', mode !== 'review');
+  }
+
+  async function populateCameraDevices(selectedDeviceId = '') {
+    if (!cameraDeviceSelect || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices.filter(d => d.kind === 'videoinput');
+      if (videoInputs.length > 1) {
+        cameraDeviceSelect.innerHTML = '';
+        videoInputs.forEach((dev, idx) => {
+          const opt = document.createElement('option');
+          opt.value = dev.deviceId;
+          opt.textContent = dev.label || `Camera ${idx + 1}`;
+          if (selectedDeviceId && dev.deviceId === selectedDeviceId) opt.selected = true;
+          cameraDeviceSelect.appendChild(opt);
+        });
+        cameraDeviceSelect.classList.remove('hidden');
+      } else {
+        cameraDeviceSelect.classList.add('hidden');
+      }
+    } catch (e) {
+      cameraDeviceSelect.classList.add('hidden');
+    }
+  }
+
+  async function startCameraStream(deviceId = '') {
+    stopCameraStream();
+    capturedCameraDataUrl = '';
+    setCameraMode('live');
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (cameraErrorText) {
+        cameraErrorText.textContent = 'Camera capture is not supported in this browser or context. Please upload a photo instead.';
+      }
+      setCameraMode('error');
+      refreshIcons(cameraCaptureModal);
+      return;
+    }
+
+    try {
+      const videoConstraints = deviceId
+        ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 960 } }
+        : { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } };
+
+      activeCameraStream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false
+      });
+
+      if (cameraVideoPreview) {
+        cameraVideoPreview.srcObject = activeCameraStream;
+        await cameraVideoPreview.play().catch(() => {});
+      }
+
+      const activeTrack = activeCameraStream.getVideoTracks()[0];
+      const activeSettings = activeTrack && activeTrack.getSettings ? activeTrack.getSettings() : {};
+      await populateCameraDevices(activeSettings.deviceId || deviceId);
+    } catch (err) {
+      console.warn('Camera access failed:', err);
+      if (cameraErrorText) {
+        if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+          cameraErrorText.textContent = 'Camera permission was denied. Please allow camera access in your browser or upload a photo.';
+        } else if (err && err.name === 'NotFoundError') {
+          cameraErrorText.textContent = 'No camera was found on this device. Please upload a photo instead.';
+        } else {
+          cameraErrorText.textContent = 'Could not start the camera. Make sure no other app is using it, or upload a photo.';
+        }
+      }
+      setCameraMode('error');
+      refreshIcons(cameraCaptureModal);
+    }
+  }
+
+  function openCameraCaptureModal() {
+    if (!cameraCaptureModal) return;
+    cameraCaptureModal.classList.remove('hidden');
+    refreshIcons(cameraCaptureModal);
+    startCameraStream();
+  }
+
+  function closeCameraCaptureModal(clearTarget = true) {
+    stopCameraStream();
+    capturedCameraDataUrl = '';
+    if (cameraCapturedPreview) cameraCapturedPreview.src = '';
+    if (cameraCaptureModal) cameraCaptureModal.classList.add('hidden');
+    if (clearTarget) pendingPhotoTarget = null;
+  }
+
+  function snapCameraPhoto() {
+    if (!cameraVideoPreview || !cameraSnapCanvas || !activeCameraStream) return;
+    const width = cameraVideoPreview.videoWidth || 1280;
+    const height = cameraVideoPreview.videoHeight || 720;
+    cameraSnapCanvas.width = width;
+    cameraSnapCanvas.height = height;
+    const ctx = cameraSnapCanvas.getContext('2d');
+    ctx.drawImage(cameraVideoPreview, 0, 0, width, height);
+    capturedCameraDataUrl = cameraSnapCanvas.toDataURL('image/jpeg', 0.92);
+
+    if (cameraCapturedPreview) {
+      cameraCapturedPreview.src = capturedCameraDataUrl;
+    }
+    setCameraMode('review');
+    refreshIcons(cameraCaptureModal);
+  }
+
+  async function copyImageDataUrlToClipboard(dataUrl) {
+    if (!dataUrl) return;
+    try {
+      if (navigator.clipboard && window.ClipboardItem) {
+        const img = new Image();
+        img.src = dataUrl;
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = rej;
+        });
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth || img.width;
+        c.height = img.naturalHeight || img.height;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const pngBlob = await new Promise(resolve => c.toBlob(resolve, 'image/png'));
+        if (pngBlob) {
+          await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': pngBlob })]);
+          showToast('Photo copied to clipboard.');
+          return;
+        }
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(dataUrl);
+        showToast('Photo data copied to clipboard.');
+      }
+    } catch (err) {
+      console.warn('Copy image warning:', err);
+      showToast('Unable to copy image in this browser.');
+    }
   }
 
   function closePhotoCropModal() {
@@ -329,6 +526,8 @@ document.addEventListener('DOMContentLoaded', () => {
       activeCropper.destroy();
       activeCropper = null;
     }
+    cropScaleX = 1;
+    cropScaleY = 1;
     if (photoCropModal) photoCropModal.classList.add('hidden');
     if (photoCropImage) photoCropImage.src = '';
     pendingRawPhotoDataUrl = '';
@@ -338,6 +537,8 @@ document.addEventListener('DOMContentLoaded', () => {
   function openPhotoCropModal(dataUrl) {
     if (!photoCropModal || !photoCropImage) return;
     pendingRawPhotoDataUrl = dataUrl;
+    cropScaleX = 1;
+    cropScaleY = 1;
 
     if (activeCropper) {
       activeCropper.destroy();
@@ -360,7 +561,8 @@ document.addEventListener('DOMContentLoaded', () => {
           background: false,
           movable: true,
           zoomable: true,
-          rotatable: true
+          rotatable: true,
+          scalable: true
         });
       }
     };
@@ -457,6 +659,80 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  if (photoSourceModal) {
+    if (chooseUploadPhotoBtn) {
+      chooseUploadPhotoBtn.addEventListener('click', () => {
+        closePhotoSourceModal(false);
+        if (itemPhotoFileInput) {
+          itemPhotoFileInput.value = '';
+          itemPhotoFileInput.click();
+        }
+      });
+    }
+    if (chooseCameraPhotoBtn) {
+      chooseCameraPhotoBtn.addEventListener('click', () => {
+        closePhotoSourceModal(false);
+        openCameraCaptureModal();
+      });
+    }
+    if (cancelPhotoSourceBtn) {
+      cancelPhotoSourceBtn.addEventListener('click', () => closePhotoSourceModal(true));
+    }
+    photoSourceModal.addEventListener('click', (e) => {
+      if (e.target === photoSourceModal) closePhotoSourceModal(true);
+    });
+  }
+
+  if (cameraCaptureModal) {
+    if (cameraDeviceSelect) {
+      cameraDeviceSelect.addEventListener('change', () => {
+        startCameraStream(cameraDeviceSelect.value);
+      });
+    }
+    if (cameraSnapBtn) {
+      cameraSnapBtn.addEventListener('click', snapCameraPhoto);
+    }
+    if (cameraRetakeBtn) {
+      cameraRetakeBtn.addEventListener('click', () => {
+        capturedCameraDataUrl = '';
+        if (cameraCapturedPreview) cameraCapturedPreview.src = '';
+        if (activeCameraStream && activeCameraStream.active) {
+          setCameraMode('live');
+        } else {
+          startCameraStream(cameraDeviceSelect ? cameraDeviceSelect.value : '');
+        }
+      });
+    }
+    if (cameraCopyBtn) {
+      cameraCopyBtn.addEventListener('click', () => {
+        if (capturedCameraDataUrl) copyImageDataUrlToClipboard(capturedCameraDataUrl);
+      });
+    }
+    if (cameraUseCropBtn) {
+      cameraUseCropBtn.addEventListener('click', () => {
+        if (!capturedCameraDataUrl) return;
+        const dataUrl = capturedCameraDataUrl;
+        closeCameraCaptureModal(false);
+        openPhotoCropModal(dataUrl);
+      });
+    }
+    if (cameraFallbackUploadBtn) {
+      cameraFallbackUploadBtn.addEventListener('click', () => {
+        closeCameraCaptureModal(false);
+        if (itemPhotoFileInput) {
+          itemPhotoFileInput.value = '';
+          itemPhotoFileInput.click();
+        }
+      });
+    }
+    if (cancelCameraCaptureBtn) {
+      cancelCameraCaptureBtn.addEventListener('click', () => closeCameraCaptureModal(true));
+    }
+    cameraCaptureModal.addEventListener('click', (e) => {
+      if (e.target === cameraCaptureModal) closeCameraCaptureModal(true);
+    });
+  }
+
   if (photoCropModal) {
     photoCropModal.querySelectorAll('.crop-ratio-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -472,7 +748,44 @@ document.addEventListener('DOMContentLoaded', () => {
     if (cropRotateRightBtn) cropRotateRightBtn.addEventListener('click', () => activeCropper && activeCropper.rotate(90));
     if (cropZoomInBtn) cropZoomInBtn.addEventListener('click', () => activeCropper && activeCropper.zoom(0.15));
     if (cropZoomOutBtn) cropZoomOutBtn.addEventListener('click', () => activeCropper && activeCropper.zoom(-0.15));
-    if (cropResetBtn) cropResetBtn.addEventListener('click', () => activeCropper && activeCropper.reset());
+    if (cropFlipHBtn) {
+      cropFlipHBtn.addEventListener('click', () => {
+        if (!activeCropper) return;
+        cropScaleX = cropScaleX * -1;
+        activeCropper.scaleX(cropScaleX);
+      });
+    }
+    if (cropFlipVBtn) {
+      cropFlipVBtn.addEventListener('click', () => {
+        if (!activeCropper) return;
+        cropScaleY = cropScaleY * -1;
+        activeCropper.scaleY(cropScaleY);
+      });
+    }
+    if (cropResetBtn) {
+      cropResetBtn.addEventListener('click', () => {
+        cropScaleX = 1;
+        cropScaleY = 1;
+        if (activeCropper) activeCropper.reset();
+      });
+    }
+    if (cropCopyBtn) {
+      cropCopyBtn.addEventListener('click', () => {
+        if (activeCropper) {
+          const canvas = activeCropper.getCroppedCanvas({
+            maxWidth: 480,
+            maxHeight: 480,
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high'
+          });
+          if (canvas) {
+            copyImageDataUrlToClipboard(canvas.toDataURL('image/png'));
+            return;
+          }
+        }
+        if (pendingRawPhotoDataUrl) copyImageDataUrlToClipboard(pendingRawPhotoDataUrl);
+      });
+    }
     if (cancelPhotoCropBtn) cancelPhotoCropBtn.addEventListener('click', closePhotoCropModal);
     if (savePhotoCropBtn) savePhotoCropBtn.addEventListener('click', commitCroppedPhoto);
     photoCropModal.addEventListener('click', (e) => {
@@ -1389,17 +1702,20 @@ document.addEventListener('DOMContentLoaded', () => {
         <td data-label="3" data-col-idx="4">
           <input type="text" class="cell-input col-3 reserved-input" readonly tabindex="-1" value="—" title="Calculated in ${tabName} (Group ${cfg.group})">
         </td>
-        <td class="computed-cell col-4-display reserved-col-4" data-label="4" data-col-idx="5" title="Direct input disabled. Auto-calculated from ${tabName}"></td>
-        <td class="no-capture-cell" style="text-align: center;" data-html2canvas-ignore="true">
+        <td class="computed-cell col-4-display reserved-col-4" data-label="4" data-col-idx="5" title="Auto-calculated from ${tabName}"></td>
+        <td class="no-capture-cell" data-html2canvas-ignore="true">
           <div class="row-actions-cell">
-            <button class="row-palette-btn narration-palette-btn" data-tab-id="${tabId}" title="Change row color">
+            <button type="button" class="row-palette-btn narration-palette-btn" data-tab-id="${tabId}" title="Highlight row">
               <i data-lucide="palette"></i>
             </button>
-            <button class="reserved-remove-btn" data-tab-id="${tabId}" title="Delete Tab ${tabName}">
+            <button type="button" class="reserved-remove-btn" data-tab-id="${tabId}" title="Delete ${tabName}">
               <i data-lucide="trash-2"></i>
             </button>
-            <button class="reserved-jump-btn" data-jump-tab="${tabId}" title="Open ${tabName}">
-              <i data-lucide="arrow-right"></i>
+            <button type="button" class="row-transfer-btn reserved-transfer-btn" data-tab-id="${tabId}" title="Transfer ${tabName} data">
+              <i data-lucide="arrow-right-left"></i>
+            </button>
+            <button type="button" class="reserved-jump-btn" data-jump-tab="${tabId}" title="Open ${tabName}">
+              <i data-lucide="arrow-up-right"></i>
             </button>
           </div>
         </td>
@@ -1540,11 +1856,14 @@ document.addEventListener('DOMContentLoaded', () => {
       <td class="computed-cell col-4-display" data-label="4" data-col-idx="5"></td>
       <td class="no-capture-cell" style="text-align: center;" data-html2canvas-ignore="true">
         <div class="row-actions-cell">
-          <button class="row-palette-btn manual-palette-btn" title="Change row color">
+          <button type="button" class="row-palette-btn manual-palette-btn" title="Change row color">
             <i data-lucide="palette"></i>
           </button>
-          <button class="delete-row-btn manual-delete-btn" title="Delete Row">
+          <button type="button" class="delete-row-btn manual-delete-btn" title="Delete Row">
             <i data-lucide="trash-2"></i>
+          </button>
+          <button type="button" class="row-transfer-btn manual-transfer-btn" title="Transfer Row">
+            <i data-lucide="arrow-right-left"></i>
           </button>
         </div>
       </td>
@@ -1809,11 +2128,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const actionsHtml = `
         <td class="no-capture-cell" style="text-align: center;" data-html2canvas-ignore="true">
           <div class="row-actions-cell">
-            <button class="row-palette-btn subtab-palette-btn" data-row-index="${idx}" title="Change row color">
+            <button type="button" class="row-palette-btn subtab-palette-btn" data-row-index="${idx}" title="Change row color">
               <i data-lucide="palette"></i>
             </button>
-            <button class="delete-row-btn subtab-delete-row-btn" data-row-index="${idx}" title="Delete Row">
+            <button type="button" class="delete-row-btn subtab-delete-row-btn" data-row-index="${idx}" title="Delete Row">
               <i data-lucide="trash-2"></i>
+            </button>
+            <button type="button" class="row-transfer-btn subtab-transfer-btn" data-row-index="${idx}" title="Transfer Row">
+              <i data-lucide="arrow-right-left"></i>
             </button>
           </div>
         </td>
@@ -2138,43 +2460,43 @@ document.addEventListener('DOMContentLoaded', () => {
       if (cfg.group === 'A') {
         subTabTableFoot.innerHTML = `
           <tr class="summary-tr">
-            <td colspan="3" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">Gold Given</td>
-            <td class="summary-value-cell" id="footTotalGiven" style="text-align: right;"></td>
-            <td class="summary-value-cell" id="footTotalCol3" style="text-align: right;"></td>
-            <td class="summary-value-cell" style="text-align: right;"></td>
-            <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
+            <td colspan="3" class="summary-label-cell summary-label-left">Gold Given</td>
+            <td class="summary-value-cell" id="footTotalGiven"></td>
+            <td class="summary-value-cell" id="footTotalCol3"></td>
+            <td class="summary-value-cell"></td>
+            <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
           </tr>
-          <tr class="summary-tr" style="background-color: rgba(214, 107, 48, 0.04);">
-            <td colspan="3" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">RECD</td>
-            <td class="summary-value-cell" style="text-align: right;"></td>
-            <td class="summary-value-cell" id="footRecd" style="text-align: right; font-weight: 800; color: var(--primary-color);"></td>
-            <td class="summary-value-cell" id="footCol4" style="text-align: right; font-weight: 800;"></td>
-            <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
+          <tr class="summary-tr summary-recd-tr">
+            <td colspan="3" class="summary-label-cell summary-label-left">Received (Col 2 + Col 3)</td>
+            <td class="summary-value-cell"></td>
+            <td class="summary-value-cell summary-accent-val" id="footRecd"></td>
+            <td class="summary-value-cell" id="footCol4"></td>
+            <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
           </tr>
-          <tr class="summary-tr" style="background-color: rgba(239, 68, 68, 0.06);">
-            <td colspan="5" class="summary-label-cell" id="footLossLabel" style="text-align: right; color: #c2410c;">NET LOSS:</td>
-            <td class="summary-value-cell" id="footLossVal" style="text-align: right; font-weight: 900; color: #c2410c; font-size: 0.95rem;"></td>
-            <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
+          <tr class="summary-tr summary-loss-tr">
+            <td colspan="5" class="summary-label-cell summary-loss-label" id="footLossLabel">Net Loss</td>
+            <td class="summary-value-cell summary-loss-val" id="footLossVal"></td>
+            <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
           </tr>
         `;
       } else if (cfg.group === 'B') {
         subTabTableFoot.innerHTML = `
-          <tr class="summary-tr">
-            <td colspan="2" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">TOTAL</td>
-            <td class="summary-value-cell" id="footTotalCol2" style="text-align: right; font-weight: 900; color: var(--primary-color); font-size: 0.95rem;"></td>
-            <td class="summary-value-cell" style="text-align: center; color: var(--text-muted);">—</td>
-            <td class="summary-value-cell" style="text-align: center; color: var(--text-muted);">—</td>
-            <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
+          <tr class="summary-tr summary-recd-tr">
+            <td colspan="2" class="summary-label-cell summary-label-left">Total</td>
+            <td class="summary-value-cell summary-accent-val" id="footTotalCol2"></td>
+            <td class="summary-value-cell summary-muted-val">—</td>
+            <td class="summary-value-cell summary-muted-val">—</td>
+            <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
           </tr>
         `;
       } else if (cfg.group === 'C') {
         subTabTableFoot.innerHTML = `
-          <tr class="summary-tr">
-            <td colspan="2" class="summary-label-cell" style="text-align: left; padding-left: 0.85rem !important;">TOTAL</td>
-            <td class="summary-value-cell" id="footTotalA" style="text-align: right;"></td>
-            <td class="summary-value-cell" id="footTotalB" style="text-align: right;"></td>
-            <td class="summary-value-cell" id="footTotalDiff" style="text-align: right; font-weight: 900; color: var(--primary-color); font-size: 0.95rem;"></td>
-            <td class="no-capture-cell" data-html2canvas-ignore="true"></td>
+          <tr class="summary-tr summary-recd-tr">
+            <td colspan="2" class="summary-label-cell summary-label-left">Total</td>
+            <td class="summary-value-cell" id="footTotalA"></td>
+            <td class="summary-value-cell" id="footTotalB"></td>
+            <td class="summary-value-cell summary-accent-val" id="footTotalDiff"></td>
+            <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
           </tr>
         `;
       }
@@ -2218,6 +2540,7 @@ document.addEventListener('DOMContentLoaded', () => {
     clearTimeout(editDebounceTimer);
     if (typeof clearRowSelection === 'function') clearRowSelection();
     if (typeof clearCellSelection === 'function') clearCellSelection();
+    lastFocusedSubTabCell = null;
 
     if (viewId === 'narration') {
       narrationView.classList.remove('hidden');
@@ -2237,6 +2560,11 @@ document.addEventListener('DOMContentLoaded', () => {
       renderActiveSubTabView();
     }
 
+    // Collapse mobile navigation drawer on selection
+    if (leftSidebarTabs) {
+      leftSidebarTabs.classList.remove('expanded-mobile');
+    }
+
     // Update Sidebar active state & Undo button state
     updateSidebarUI();
     updateUndoButtonsUI();
@@ -2251,10 +2579,19 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!sidebarTabsList) return;
     renderSidebarSheetList();
 
-    if (mobileSidebarToggleBtn && leftSidebarTabs) {
-      mobileSidebarToggleBtn.onclick = () => {
+    const sidebarHeaderBar = document.getElementById('sidebarHeaderBar');
+    const toggleMobileNav = (e) => {
+      if (window.innerWidth > 992) return;
+      if (e) e.stopPropagation();
+      if (leftSidebarTabs) {
         leftSidebarTabs.classList.toggle('expanded-mobile');
-      };
+      }
+    };
+
+    if (sidebarHeaderBar) {
+      sidebarHeaderBar.onclick = toggleMobileNav;
+    } else if (mobileSidebarToggleBtn && leftSidebarTabs) {
+      mobileSidebarToggleBtn.onclick = toggleMobileNav;
     }
   }
 
@@ -2264,12 +2601,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 1. Home Narration Tab Button
     const narrationBtn = document.createElement('button');
-    narrationBtn.className = `sidebar-tab-btn ${currentView === 'narration' ? 'active' : ''}`;
+    narrationBtn.className = `sidebar-tab-btn sidebar-primary-btn ${currentView === 'narration' ? 'active' : ''}`;
     narrationBtn.setAttribute('data-sidebar-id', 'narration');
     narrationBtn.innerHTML = `
       <div class="sidebar-tab-left">
-        <span class="sidebar-dot"></span>
-        <span class="sidebar-tab-name">Narration</span>
+        <i data-lucide="file-spreadsheet" class="sidebar-nav-icon"></i>
+        <span class="sidebar-tab-name">Reconciliation</span>
       </div>
     `;
     narrationBtn.addEventListener('click', () => {
@@ -2279,12 +2616,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 2. Group A Monthly Backups Navigation Button
     const backupsBtn = document.createElement('button');
-    backupsBtn.className = `sidebar-tab-btn sidebar-backups-btn ${currentView === 'backups' ? 'active' : ''}`;
+    backupsBtn.className = `sidebar-tab-btn sidebar-primary-btn sidebar-backups-btn ${currentView === 'backups' ? 'active' : ''}`;
     backupsBtn.setAttribute('data-sidebar-id', 'backups');
     backupsBtn.innerHTML = `
       <div class="sidebar-tab-left">
-        <i data-lucide="archive" class="sidebar-backups-icon"></i>
-        <span class="sidebar-tab-name">Backups</span>
+        <i data-lucide="archive" class="sidebar-nav-icon sidebar-backups-icon"></i>
+        <span class="sidebar-tab-name">Monthly Backups</span>
       </div>
     `;
     backupsBtn.addEventListener('click', () => {
@@ -2294,9 +2631,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Groups A, B, and C definitions
     const groups = [
-      { key: 'A', name: 'Group A', desc: 'Metal / Loss', badgeClass: 'badge-a' },
-      { key: 'B', name: 'Group B', desc: 'Order & Weight', badgeClass: 'badge-b' },
-      { key: 'C', name: 'Group C', desc: 'DROM / Deduction', badgeClass: 'badge-c' }
+      { key: 'A', name: 'Group A', desc: 'Metal & Loss', badgeClass: 'badge-a' },
+      { key: 'B', name: 'Group B', desc: 'Orders', badgeClass: 'badge-b' },
+      { key: 'C', name: 'Group C', desc: 'Deductions', badgeClass: 'badge-c' }
     ];
 
     groups.forEach(grp => {
@@ -2305,16 +2642,16 @@ document.addEventListener('DOMContentLoaded', () => {
       const sectionEl = document.createElement('div');
       sectionEl.className = 'sidebar-group-section';
 
-      // Group Header with dedicated + Add Tab button strictly aligned opposite
       const headerEl = document.createElement('div');
       headerEl.className = 'sidebar-group-header';
       headerEl.innerHTML = `
         <div class="sidebar-group-title">
-          <span class="group-badge ${grp.badgeClass}">${grp.name}</span>
+          <span class="sidebar-group-dot dot-${grp.key.toLowerCase()}"></span>
+          <span class="sidebar-group-label">${grp.name}</span>
+          <span class="sidebar-group-sub">${grp.desc}</span>
         </div>
-        <button class="sidebar-group-add-btn btn-grp-${grp.key.toLowerCase()}" title="Add new tab to ${grp.name}" data-group-add="${grp.key}">
+        <button class="sidebar-group-add-btn btn-grp-${grp.key.toLowerCase()}" title="Add sheet to ${grp.name}" aria-label="Add sheet to ${grp.name}" data-group-add="${grp.key}">
           <i data-lucide="plus"></i>
-          <span>Add Tab</span>
         </button>
       `;
 
@@ -2354,7 +2691,21 @@ document.addEventListener('DOMContentLoaded', () => {
       sidebarTabsList.appendChild(sectionEl);
     });
 
+    updateMobileActiveSheetLabel();
     refreshIcons(sidebarTabsList);
+  }
+
+  function updateMobileActiveSheetLabel() {
+    const labelEl = document.getElementById('mobileActiveSheetLabel');
+    if (!labelEl) return;
+    if (currentView === 'narration') {
+      labelEl.textContent = 'Reconciliation';
+    } else if (currentView === 'backups') {
+      labelEl.textContent = 'Monthly Backups';
+    } else {
+      const cfg = tabsConfig.find(t => t.id === currentView);
+      labelEl.textContent = state.tabsMeta[currentView]?.name || cfg?.defaultName || 'Sheet';
+    }
   }
 
   // In-place update of sidebar calculated values
@@ -2397,6 +2748,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
     }
+    updateMobileActiveSheetLabel();
   }
 
   function updateSidebarUI() {
@@ -2410,6 +2762,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.classList.remove('active');
       }
     });
+    updateMobileActiveSheetLabel();
   }
 
   // --- Renaming Tabs (Global Sync) ---
@@ -2447,12 +2800,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Header Title Edit in Sub-Tab
   if (editTabNameBtn && subTabTitleInput && subTabTitleDisplay) {
-    editTabNameBtn.addEventListener('click', () => {
+    const beginHeaderRename = () => {
       subTabTitleDisplay.classList.add('hidden');
       subTabTitleInput.classList.remove('hidden');
       subTabTitleInput.focus();
       subTabTitleInput.select();
-    });
+    };
+    editTabNameBtn.addEventListener('click', beginHeaderRename);
+    subTabTitleDisplay.addEventListener('click', beginHeaderRename);
 
     const commitHeaderRename = () => {
       const newName = subTabTitleInput.value.trim() || state.tabsMeta[currentView]?.name;
@@ -2683,7 +3038,7 @@ document.addEventListener('DOMContentLoaded', () => {
           })
           .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
-              updateSyncStatus('online', 'Live Sync Active (Supabase)');
+              updateSyncStatus('online', 'Synced');
             }
           });
       } catch (err) {
@@ -2720,7 +3075,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function initFirebaseSync() {
     if (typeof firebase === 'undefined') {
-      updateSyncStatus('offline', 'Local Storage Mode');
+      updateSyncStatus('offline', 'Local only');
       return;
     }
 
@@ -2741,9 +3096,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const connectedRef = db.ref('.info/connected');
       connectedRef.on('value', (snap) => {
         if (snap.val() === true) {
-          updateSyncStatus('online', 'Live Sync Active');
+          updateSyncStatus('online', 'Synced');
         } else {
-          updateSyncStatus('connecting', 'Connecting...');
+          updateSyncStatus('connecting', 'Syncing');
         }
       });
 
@@ -2752,12 +3107,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const data = snapshot.val();
         if (!data) return;
 
-        if (data.deviceId !== syncDeviceId && data.lastUpdated !== lastAppliedRemoteTimestamp) {
+        if (data.deviceId !== syncDeviceId) {
           applyIncomingState(data);
         }
       }, (err) => {
         console.error('Firebase sync error:', err);
-        updateSyncStatus('offline', 'Offline Mode');
+        updateSyncStatus('offline', 'Offline');
       });
 
       if (firebaseBackupsRef) {
@@ -3184,6 +3539,8 @@ document.addEventListener('DOMContentLoaded', () => {
   function getActiveTableBody() {
     if (currentView === 'narration') {
       return tableBody;
+    } else if (currentView === 'backups') {
+      return backupLogTableBody;
     } else {
       return subTabTableBody;
     }
@@ -3201,6 +3558,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     lastSelectedNarrationRow = null;
     lastSelectedSubTabRow = null;
+    lastSelectedBackupRow = null;
     updateRowSelectionBadges();
     closeFloatingPalette();
   }
@@ -3209,10 +3567,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const narrBadge = document.getElementById('narrationSelectedCount');
     const subBadge = document.getElementById('subTabSelectedCount');
     const stickyBadge = document.getElementById('stickySelectionBadge');
+    const stickyPanel = document.getElementById('stickyColorPanel');
+    const stickyColorControls = document.getElementById('stickyColorControlsWrap');
 
     const narrSelected = tableBody ? tableBody.querySelectorAll('tr.row-selected').length : 0;
     const subSelected = subTabTableBody ? subTabTableBody.querySelectorAll('tr.row-selected').length : 0;
-    const activeSelected = (currentView === 'narration') ? narrSelected : subSelected;
+    const bkpSelected = backupLogTableBody ? backupLogTableBody.querySelectorAll('tr.row-selected').length : 0;
+    const activeSelected = (currentView === 'narration')
+      ? narrSelected
+      : (currentView === 'backups' ? bkpSelected : subSelected);
 
     if (narrBadge) {
       narrBadge.textContent = `${narrSelected} selected`;
@@ -3223,8 +3586,14 @@ document.addEventListener('DOMContentLoaded', () => {
       subBadge.classList.toggle('hidden', subSelected === 0);
     }
     if (stickyBadge) {
-      stickyBadge.textContent = `${activeSelected}`;
+      stickyBadge.textContent = `${activeSelected} selected`;
       stickyBadge.classList.toggle('hidden', activeSelected === 0);
+    }
+    if (stickyColorControls) {
+      stickyColorControls.classList.toggle('hidden', currentView === 'backups');
+    }
+    if (stickyPanel) {
+      stickyPanel.classList.toggle('is-visible', activeSelected > 0);
     }
   }
 
@@ -3295,10 +3664,13 @@ document.addEventListener('DOMContentLoaded', () => {
     popover.setAttribute('data-html2canvas-ignore', 'true');
 
     popover.innerHTML = `
-      <button type="button" class="swatch-btn swatch-peach" data-popover-shade="peach" title="Warm Peach" aria-label="Warm Peach"></button>
-      <button type="button" class="swatch-btn swatch-mint" data-popover-shade="mint" title="Mint Sage" aria-label="Mint Sage"></button>
-      <button type="button" class="swatch-btn swatch-periwinkle" data-popover-shade="periwinkle" title="Soft Periwinkle" aria-label="Soft Periwinkle"></button>
-      <button type="button" class="swatch-btn swatch-rose" data-popover-shade="rose" title="Rose Blush" aria-label="Rose Blush"></button>
+      <button type="button" class="swatch-btn swatch-peach" data-popover-shade="peach" title="Warm Amber" aria-label="Warm Amber"></button>
+      <button type="button" class="swatch-btn swatch-mint" data-popover-shade="mint" title="Soft Sage" aria-label="Soft Sage"></button>
+      <button type="button" class="swatch-btn swatch-periwinkle" data-popover-shade="periwinkle" title="Soft Indigo" aria-label="Soft Indigo"></button>
+      <button type="button" class="swatch-btn swatch-rose" data-popover-shade="rose" title="Soft Rose" aria-label="Soft Rose"></button>
+      <button type="button" class="swatch-btn swatch-clear" data-popover-shade="" title="Clear highlight" aria-label="Clear highlight">
+        <i data-lucide="x"></i>
+      </button>
     `;
 
     document.body.appendChild(popover);
@@ -3476,11 +3848,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const isStickyPanel = e.target.closest('#stickyColorPanel');
       const isPopover = e.target.closest('.row-palette-popover');
       const isPaletteBtn = e.target.closest('.row-palette-btn');
+      const isTransferBtn = e.target.closest('.row-transfer-btn');
+      const isTransferModal = e.target.closest('#transferModal');
 
-      // If the user clicks anywhere that is NOT the row number cell,
-      // NOT the sticky color dock, NOT the palette popover, and NOT a palette button:
-      // immediately clear any active row selections!
-      if (!numCell && !isStickyPanel && !isPopover && !isPaletteBtn) {
+      // If the user clicks anywhere outside row selection controls or transfer buttons/modal, clear row selection
+      if (!numCell && !isStickyPanel && !isPopover && !isPaletteBtn && !isTransferBtn && !isTransferModal) {
         clearRowSelection();
       }
 
@@ -3490,19 +3862,20 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!numCell) return;
 
       const tr = numCell.closest('tr');
-      if (!tr) return;
+      if (!tr || tr.querySelector('.backup-empty-state')) return;
       const tbody = tr.closest('tbody');
       if (!tbody) return;
 
       const isNarration = (tbody === tableBody);
-      const allRows = Array.from(tbody.querySelectorAll('tr'));
+      const isBackups = (tbody === backupLogTableBody);
+      const allRows = Array.from(tbody.querySelectorAll('tr')).filter(r => !r.querySelector('.backup-empty-state'));
       const currentIdx = allRows.indexOf(tr);
       if (currentIdx === -1) return;
 
       closeFloatingPalette();
       if (typeof clearCellSelection === 'function') clearCellSelection();
 
-      let lastRow = isNarration ? lastSelectedNarrationRow : lastSelectedSubTabRow;
+      let lastRow = isNarration ? lastSelectedNarrationRow : (isBackups ? lastSelectedBackupRow : lastSelectedSubTabRow);
 
       // Shift-click range selection
       if (e.shiftKey && lastRow && tbody.contains(lastRow)) {
@@ -3513,6 +3886,7 @@ document.addEventListener('DOMContentLoaded', () => {
           allRows[i].classList.add('row-selected');
         }
         if (isNarration) lastSelectedNarrationRow = tr;
+        else if (isBackups) lastSelectedBackupRow = tr;
         else lastSelectedSubTabRow = tr;
         updateRowSelectionBadges();
         e.preventDefault();
@@ -3542,6 +3916,7 @@ document.addEventListener('DOMContentLoaded', () => {
       lastHoveredTr = tr;
 
       if (isNarration) lastSelectedNarrationRow = tr;
+      else if (isBackups) lastSelectedBackupRow = tr;
       else lastSelectedSubTabRow = tr;
 
       const table = tbody.closest('.ledger-table');
@@ -3553,7 +3928,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // B. Focusin listener: clears row selection when navigating or typing in cells
     document.addEventListener('focusin', (e) => {
-      if (e.target.closest('input, textarea, select')) {
+      if (e.target.closest('input, textarea, select') && !e.target.closest('#transferModal')) {
         clearRowSelection();
       }
     });
@@ -3562,7 +3937,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('mouseover', (e) => {
       if (!isRowDragSelecting || !dragSelectTbody || !dragSelectStartTr) return;
       const tr = e.target.closest('tr');
-      if (!tr || tr.closest('tbody') !== dragSelectTbody) return;
+      if (!tr || tr.closest('tbody') !== dragSelectTbody || tr.querySelector('.backup-empty-state')) return;
       handleRowDragHover(tr);
     });
 
@@ -3576,6 +3951,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (lastHoveredTr && dragSelectTbody) {
           if (dragSelectTbody === tableBody) lastSelectedNarrationRow = lastHoveredTr;
+          else if (dragSelectTbody === backupLogTableBody) lastSelectedBackupRow = lastHoveredTr;
           else lastSelectedSubTabRow = lastHoveredTr;
         }
         dragSelectStartTr = null;
@@ -3763,7 +4139,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const captureArea = document.getElementById('mainCaptureArea');
       const cardElement = captureArea.querySelector('.table-card:not(.hidden)');
       const tableResponsive = cardElement ? cardElement.querySelector('.table-responsive') : captureArea.querySelector('.table-responsive');
-      const computedBg = window.getComputedStyle(document.body).backgroundColor || '#fdf5f0';
+      const computedBg = window.getComputedStyle(document.body).backgroundColor || '#f8fafc';
       const originalScrollLeft = tableResponsive ? tableResponsive.scrollLeft : 0;
 
       document.body.classList.add('is-exporting-image');
@@ -4134,6 +4510,40 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   }
 
+  let lastFocusedSubTabCell = null;
+  if (subTabTableBody) {
+    subTabTableBody.addEventListener('focusin', (e) => {
+      const target = e.target;
+      if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) return;
+      const tr = target.closest('tr');
+      if (!tr) return;
+      const allTrs = Array.from(subTabTableBody.querySelectorAll('tr'));
+      const rowIdx = allTrs.indexOf(tr);
+      if (rowIdx === -1) return;
+      let colIdx = 0;
+      if (target.classList.contains('subtab-col-2')) colIdx = 1;
+      else if (target.classList.contains('subtab-col-3')) colIdx = 2;
+      else if (target.classList.contains('subtab-col-4')) colIdx = 3;
+      lastFocusedSubTabCell = { tabId: currentView, rowIdx, colIdx };
+    });
+  }
+
+  function getActiveSubTabGroup() {
+    const cfg = tabsConfig.find(t => t.id === currentView);
+    return cfg ? cfg.group : (subTabTable?.getAttribute('data-tab-group') || 'A');
+  }
+
+  function flashVisualFeedback(elements, className = 'copy-flash') {
+    const list = Array.isArray(elements) ? elements : [elements];
+    list.forEach(el => {
+      if (!el) return;
+      el.classList.remove(className);
+      void el.offsetWidth;
+      el.classList.add(className);
+      setTimeout(() => el.classList.remove(className), 800);
+    });
+  }
+
   function updateRangeHighlight(start, current) {
     if (!start || !current || !start.table) return;
     const minRow = Math.min(start.rowIdx, current.rowIdx);
@@ -4144,6 +4554,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const table = start.table;
     const allRows = getTableDataRows(table);
     const selectedCells = [];
+    const spanGroupAPhoto = (start.tableId === 'subTabTable' && getActiveSubTabGroup() === 'A' && minCol <= 1 && maxCol >= 2);
 
     // Clear previous cell selections and row highlights in active table
     table.querySelectorAll('.cell-selected').forEach(cell => cell.classList.remove('cell-selected'));
@@ -4159,6 +4570,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (cell) {
           cell.classList.add('cell-selected');
           selectedCells.push(cell);
+        }
+        if (c === 1 && spanGroupAPhoto) {
+          const photoCell = tr.querySelector('.subtab-photo-cell');
+          if (photoCell) photoCell.classList.add('cell-selected');
         }
       }
     }
@@ -4231,13 +4646,26 @@ document.addEventListener('DOMContentLoaded', () => {
     isDraggingCellRange = false;
   });
 
-  // Helper to build TSV and HTML table from 2D array of strings and write to clipboard
+  // Helper to build TSV and HTML table from 2D array of strings
+  function formatTsvCell(val) {
+    const str = (val === null || val === undefined) ? '' : String(val);
+    if (str.includes('\t') || str.includes('\n') || str.includes('\r') || str.includes('"')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  function buildClipboardPayloads(cleanRows) {
+    const tsv = cleanRows.map(r => r.map(formatTsvCell).join('\t')).join('\r\n');
+    const htmlTable = '<table border="1" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:11pt;">' +
+      cleanRows.map(r => '<tr>' + r.map(c => `<td style="padding:5px 10px;border:1px solid #cbd5e1;">${escapeHtml(c).replace(/\r?\n/g, '<br>')}</td>`).join('') + '</tr>').join('') +
+      '</table>';
+    return { tsv, htmlTable };
+  }
+
   function writeGridToClipboard(e, cleanRows, successToastMsg) {
     if (!cleanRows || cleanRows.length === 0) return false;
-    const tsv = cleanRows.map(r => r.join('\t')).join('\r\n');
-    const htmlTable = '<table border="1" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:11pt;">' +
-      cleanRows.map(r => '<tr>' + r.map(c => `<td style="padding:5px 10px;border:1px solid #cbd5e1;">${escapeHtml(c)}</td>`).join('') + '</tr>').join('') +
-      '</table>';
+    const { tsv, htmlTable } = buildClipboardPayloads(cleanRows);
 
     if (e.clipboardData) {
       e.clipboardData.setData('text/plain', tsv);
@@ -4251,11 +4679,117 @@ document.addEventListener('DOMContentLoaded', () => {
     return false;
   }
 
+  async function copyGridToClipboardAsync(cleanRows, successToastMsg) {
+    if (!cleanRows || cleanRows.length === 0) return false;
+    const { tsv, htmlTable } = buildClipboardPayloads(cleanRows);
+
+    try {
+      if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([
+          new window.ClipboardItem({
+            'text/plain': new Blob([tsv], { type: 'text/plain' }),
+            'text/html': new Blob([htmlTable], { type: 'text/html' })
+          })
+        ]);
+        if (successToastMsg) showToast(successToastMsg);
+        return true;
+      }
+    } catch (err) {
+      // Fall through to writeText / execCommand fallback
+    }
+
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(tsv);
+        if (successToastMsg) showToast(successToastMsg);
+        return true;
+      }
+    } catch (err) {
+      // Fall through to execCommand fallback
+    }
+
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = tsv;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok && successToastMsg) showToast(successToastMsg);
+      return ok;
+    } catch (err) {
+      showToast('Unable to copy automatically. Please press Ctrl+C.');
+      return false;
+    }
+  }
+
+  function extractRowCellsForExcel(tr, tableId) {
+    const isSubTab = (tableId === 'subTabTable');
+    const group = isSubTab ? getActiveSubTabGroup() : null;
+
+    if (tr.classList.contains('summary-tr')) {
+      const labelCell = tr.querySelector('.summary-label-cell');
+      const label = labelCell ? labelCell.innerText.replace(/\s+/g, ' ').trim() : '';
+      if (isSubTab && group === 'A') {
+        const valCells = Array.from(tr.querySelectorAll('.summary-value-cell')).map(c => {
+          const inp = c.querySelector('input');
+          return inp ? inp.value : c.innerText.replace(/\s+/g, ' ').trim();
+        });
+        if (tr.classList.contains('summary-loss-tr')) {
+          return [label, '', '', '', valCells[0] || ''];
+        }
+        return [label, '', valCells[0] || '', valCells[1] || '', valCells[2] || ''];
+      }
+      if (isSubTab) {
+        const valCells = Array.from(tr.querySelectorAll('.summary-value-cell')).map(c => {
+          const inp = c.querySelector('input');
+          return inp ? inp.value : c.innerText.replace(/\s+/g, ' ').trim();
+        });
+        return [label, ...valCells];
+      }
+      const valCell = tr.querySelector('.summary-value-cell');
+      let val = '';
+      if (valCell) {
+        const input = valCell.querySelector('input');
+        val = input ? input.value : valCell.innerText.replace(/\s+/g, ' ').trim();
+      }
+      return [label, '', '', '', val];
+    }
+
+    const dataCells = Array.from(tr.querySelectorAll('td[data-col-idx]'));
+    if (dataCells.length > 0) {
+      const vals = dataCells.map(cell => {
+        const input = cell.querySelector('input, textarea');
+        if (input) return input.value;
+        return cell.innerText.replace(/\s+/g, ' ').trim();
+      });
+      // Group A sub-tabs have an empty Photo cell between Item Name (col 1) and Col 2
+      if (isSubTab && group === 'A' && vals.length >= 4) {
+        return [vals[0], '', vals[1], vals[2], vals[3]];
+      }
+      return vals;
+    }
+
+    const genericCells = Array.from(tr.querySelectorAll('th:not(.col-num-th):not(.no-capture-cell), td:not(.row-num-cell):not(.no-capture-cell)'));
+    return genericCells.map(c => c.innerText.replace(/\s+/g, ' ').trim());
+  }
+
   // --- TABLE COPY HANDLER (Range Drag, Row Selection & Multi-Cell Table Copy for Excel / Google Sheets) ---
   document.addEventListener('copy', (e) => {
+    const activeEl = document.activeElement;
+    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+      if (activeEl.selectionStart !== activeEl.selectionEnd) {
+        // Normal single-cell text selection within active input
+        return;
+      }
+    }
+
     // 1. Check if Multi-Cell Range Drag Selection is active
     if (activeRangeSelection && activeRangeSelection.cells.length > 0) {
       const allRows = activeRangeSelection.allRows || getTableDataRows(activeRangeSelection.table);
+      const isSubTabGroupA = (activeRangeSelection.tableId === 'subTabTable' && getActiveSubTabGroup() === 'A');
       const extractedRows = [];
 
       for (let r = activeRangeSelection.minRow; r <= activeRangeSelection.maxRow; r++) {
@@ -4263,19 +4797,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!tr) continue;
 
         if (tr.classList.contains('summary-tr')) {
-          const labelCell = tr.querySelector('.summary-label-cell');
-          const valCell = tr.querySelector('.summary-value-cell');
-          const label = labelCell ? labelCell.innerText.replace(/\s+/g, ' ').trim() : '';
-          let val = '';
-          if (valCell) {
-            const input = valCell.querySelector('input');
-            val = input ? input.value : valCell.innerText.replace(/\s+/g, ' ').trim();
-          }
+          const fullSummary = extractRowCellsForExcel(tr, activeRangeSelection.tableId);
           const summaryRow = [];
           for (let c = activeRangeSelection.minCol; c <= activeRangeSelection.maxCol; c++) {
-            if (c === 1) summaryRow.push(label);
-            else if (c === 5) summaryRow.push(val);
-            else summaryRow.push('');
+            if (isSubTabGroupA) {
+              if (c === 1) summaryRow.push(fullSummary[0] || '');
+              else summaryRow.push(fullSummary[c] || '');
+            } else {
+              summaryRow.push(fullSummary[c - 1] || '');
+            }
+            if (c === 1 && isSubTabGroupA && activeRangeSelection.maxCol >= 2) {
+              summaryRow.push('');
+            }
           }
           extractedRows.push(summaryRow);
         } else {
@@ -4289,6 +4822,9 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
               rowData.push('');
             }
+            if (c === 1 && isSubTabGroupA && activeRangeSelection.maxCol >= 2) {
+              rowData.push('');
+            }
           }
           extractedRows.push(rowData);
         }
@@ -4296,8 +4832,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const cleanRows = extractedRows.filter(r => r && r.length > 0 && !r.join(' ').toLowerCase().includes('add extra row'));
       if (cleanRows.length > 0) {
-        const colCount = activeRangeSelection.maxCol - activeRangeSelection.minCol + 1;
-        if (writeGridToClipboard(e, cleanRows, `Copied all ${cleanRows.length} selected row(s) [${colCount} col(s)]! Ready to paste into Excel (Ctrl+V)`)) {
+        const colCount = cleanRows[0].length;
+        if (writeGridToClipboard(e, cleanRows, `Copied ${cleanRows.length} row(s) [${colCount} col(s)] for Excel!`)) {
+          flashVisualFeedback(activeRangeSelection.cells, 'copy-flash');
           return;
         }
       }
@@ -4312,34 +4849,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     if (selectedTrs.length > 0) {
-      const extractedRows = selectedTrs.map(tr => {
-        if (tr.classList.contains('summary-tr')) {
-          const labelCell = tr.querySelector('.summary-label-cell');
-          const valCell = tr.querySelector('.summary-value-cell');
-          const label = labelCell ? labelCell.innerText.replace(/\s+/g, ' ').trim() : '';
-          let val = '';
-          if (valCell) {
-            const input = valCell.querySelector('input');
-            val = input ? input.value : valCell.innerText.replace(/\s+/g, ' ').trim();
-          }
-          return [label, '', '', '', val];
-        }
-
-        const dataCells = Array.from(tr.querySelectorAll('td[data-col-idx]'));
-        if (dataCells.length > 0) {
-          return dataCells.map(cell => {
-            const input = cell.querySelector('input, textarea');
-            if (input) return input.value;
-            return cell.innerText.replace(/\s+/g, ' ').trim();
-          });
-        }
-        const genericCells = Array.from(tr.querySelectorAll('th:not(.col-num-th):not(.no-capture-cell), td:not(.row-num-cell):not(.no-capture-cell)'));
-        return genericCells.map(c => c.innerText.replace(/\s+/g, ' ').trim());
-      });
+      const tableId = selectedTrs[0].closest('.ledger-table')?.id || '';
+      const extractedRows = selectedTrs.map(tr => extractRowCellsForExcel(tr, tableId));
 
       const cleanRows = extractedRows.filter(r => r && r.length > 0 && !r.join(' ').toLowerCase().includes('add extra row'));
       if (cleanRows.length > 0) {
-        if (writeGridToClipboard(e, cleanRows, `Copied all ${cleanRows.length} selected row(s) for Excel!`)) {
+        if (writeGridToClipboard(e, cleanRows, `Copied ${cleanRows.length} selected row(s) for Excel!`)) {
+          flashVisualFeedback(selectedTrs, 'copy-flash');
           return;
         }
       }
@@ -4348,14 +4864,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // 3. Native text selection across table cells / rows
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
-
-    const activeEl = document.activeElement;
-    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
-      if (activeEl.selectionStart !== activeEl.selectionEnd) {
-        // Normal single-cell text selection within active input
-        return;
-      }
-    }
 
     const recTable = document.getElementById('reconciliationTable');
     const subTable = document.getElementById('subTabTable');
@@ -4390,44 +4898,206 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (selectedRows.length === 0) return;
 
-    const extractedData = selectedRows.map(tr => {
-      if (tr.classList.contains('summary-tr')) {
-        const labelCell = tr.querySelector('.summary-label-cell');
-        const valCell = tr.querySelector('.summary-value-cell');
-        const label = labelCell ? labelCell.innerText.replace(/\s+/g, ' ').trim() : '';
-        let val = '';
-        if (valCell) {
-          const input = valCell.querySelector('input');
-          val = input ? input.value : valCell.innerText.replace(/\s+/g, ' ').trim();
-        }
-        return [label, '', '', '', val];
-      }
-
-      const dataCells = Array.from(tr.querySelectorAll('td[data-col-idx]'));
-      if (dataCells.length > 0) {
-        return dataCells.map(cell => {
-          const input = cell.querySelector('input, textarea');
-          if (input) return input.value;
-          return cell.innerText.replace(/\s+/g, ' ').trim();
-        });
-      }
-      const genericCells = Array.from(tr.querySelectorAll('th:not(.col-num-th):not(.no-capture-cell), td:not(.row-num-cell):not(.no-capture-cell)'));
-      return genericCells.map(c => c.innerText.replace(/\s+/g, ' ').trim());
-    });
+    const extractedData = selectedRows.map(tr => extractRowCellsForExcel(tr, targetTable.id));
 
     const cleanRows = extractedData.filter(r => r && r.length > 0 && !r.join(' ').toLowerCase().includes('add extra row'));
     if (cleanRows.length > 0) {
-      writeGridToClipboard(e, cleanRows, `Copied all ${cleanRows.length} selected table row(s) for Excel!`);
+      if (writeGridToClipboard(e, cleanRows, `Copied ${cleanRows.length} selected table row(s) for Excel!`)) {
+        flashVisualFeedback(selectedRows, 'copy-flash');
+      }
     }
   });
+
+  // Parse TSV (with RFC4180-style quoted cells from Excel/Sheets) into a 2D array
+  function parseClipboardTsvGrid(text) {
+    if (!text) return [];
+    const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const rows = [];
+    let currentRow = [];
+    let currentCell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < normalized.length; i++) {
+      const ch = normalized[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (normalized[i + 1] === '"') {
+            currentCell += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          currentCell += ch;
+        }
+      } else {
+        if (ch === '"' && currentCell === '') {
+          inQuotes = true;
+        } else if (ch === '\t') {
+          currentRow.push(currentCell);
+          currentCell = '';
+        } else if (ch === '\n') {
+          currentRow.push(currentCell);
+          rows.push(currentRow);
+          currentRow = [];
+          currentCell = '';
+        } else {
+          currentCell += ch;
+        }
+      }
+    }
+    if (currentCell !== '' || currentRow.length > 0) {
+      currentRow.push(currentCell);
+      rows.push(currentRow);
+    }
+
+    // Trim trailing completely empty rows
+    while (rows.length > 0 && rows[rows.length - 1].every(c => c.trim() === '')) {
+      rows.pop();
+    }
+    return rows;
+  }
+
+  function resolveSubTabPasteTarget(tabId, targetEl) {
+    const allTrs = subTabTableBody ? Array.from(subTabTableBody.querySelectorAll('tr')) : [];
+
+    // 1. Direct input/textarea focus
+    if (targetEl && (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA') && subTabTableBody && subTabTableBody.contains(targetEl)) {
+      const tr = targetEl.closest('tr');
+      const rowIdx = tr ? allTrs.indexOf(tr) : -1;
+      if (rowIdx !== -1) {
+        let colIdx = 0;
+        if (targetEl.classList.contains('subtab-col-2')) colIdx = 1;
+        else if (targetEl.classList.contains('subtab-col-3')) colIdx = 2;
+        else if (targetEl.classList.contains('subtab-col-4')) colIdx = 3;
+        return { rowIdx, colIdx };
+      }
+    }
+
+    // 2. Active cell-range selection in subTabTable
+    if (activeRangeSelection && activeRangeSelection.tableId === 'subTabTable' && activeRangeSelection.cells.length > 0) {
+      const firstRowIdx = Math.min(activeRangeSelection.minRow, Math.max(0, allTrs.length - 1));
+      const colIdx = Math.max(0, Math.min(3, activeRangeSelection.minCol - 1));
+      return { rowIdx: firstRowIdx, colIdx };
+    }
+
+    // 3. Row selection (.row-selected) in subTabTableBody
+    if (subTabTableBody) {
+      const selectedRow = subTabTableBody.querySelector('tr.row-selected');
+      if (selectedRow) {
+        const rowIdx = allTrs.indexOf(selectedRow);
+        if (rowIdx !== -1) return { rowIdx, colIdx: 0 };
+      }
+    }
+
+    // 4. Last focused cell in this tab (for visual Paste button click)
+    if (lastFocusedSubTabCell && lastFocusedSubTabCell.tabId === tabId) {
+      return { rowIdx: lastFocusedSubTabCell.rowIdx, colIdx: lastFocusedSubTabCell.colIdx };
+    }
+
+    // 5. Fallback: first completely empty row, or append at end
+    const existing = state.tabsData[tabId] || [];
+    const firstEmptyIdx = existing.findIndex(r =>
+      !(r.col1 || '').trim() &&
+      (r.col2 === '' || r.col2 === undefined || r.col2 === null) &&
+      (r.col3 === '' || r.col3 === undefined || r.col3 === null) &&
+      (r.col4 === '' || r.col4 === undefined || r.col4 === null) &&
+      !r.photoId
+    );
+    return { rowIdx: firstEmptyIdx !== -1 ? firstEmptyIdx : existing.length, colIdx: 0 };
+  }
+
+  function applySubTabPasteText(text, targetEl = null) {
+    const parsedRows = parseClipboardTsvGrid(text);
+    if (parsedRows.length === 0) return false;
+
+    const tabId = currentView.startsWith('tab') ? currentView : (tabsConfig[0]?.id || 'tab1');
+    const cfg = tabsConfig.find(t => t.id === tabId) || { group: 'A' };
+    const { rowIdx: startRowIdx, colIdx: startColIdx } = resolveSubTabPasteTarget(tabId, targetEl);
+
+    recordTabUndoState(tabId);
+
+    if (!state.tabsData[tabId]) {
+      state.tabsData[tabId] = [];
+    }
+
+    const colKeys = ['col1', 'col2', 'col3', 'col4'];
+    const maxCols = Math.max(...parsedRows.map(r => r.length));
+
+    // In Group A, the Photo column sits between Item Name (col1) and Col 2.
+    // When pasting from Excel starting at col1, detect if column index 1 is the empty Photo column.
+    const isGroupAPhotoPresent = (
+      cfg.group === 'A' &&
+      startColIdx === 0 &&
+      (maxCols >= 5 || (maxCols >= 3 && parsedRows.every(r => (r[1] || '').trim() === '')))
+    );
+
+    const touchedRowIndices = [];
+
+    parsedRows.forEach((parts, i) => {
+      const rowIdx = startRowIdx + i;
+      while (rowIdx >= state.tabsData[tabId].length) {
+        state.tabsData[tabId].push({ col1: '', col2: '', col3: '', col4: '' });
+      }
+      touchedRowIndices.push(rowIdx);
+
+      parts.forEach((part, pIdx) => {
+        let targetKeyIdx = startColIdx + pIdx;
+
+        if (isGroupAPhotoPresent) {
+          if (pIdx === 1) {
+            // Photo cell position: always skip without affecting existing photoId
+            return;
+          }
+          if (pIdx >= 2) {
+            targetKeyIdx = startColIdx + pIdx - 1;
+          }
+        }
+
+        const colKey = colKeys[targetKeyIdx];
+        if (!colKey) return;
+        // Group C col4 is computed (Difference)
+        if (cfg.group === 'C' && colKey === 'col4') return;
+
+        const isNumCol = (colKey !== 'col1');
+        const val = isNumCol ? part.replace(/,/g, '').trim() : part.trim();
+        state.tabsData[tabId][rowIdx][colKey] = val;
+      });
+    });
+
+    invalidateSubTab(tabId);
+    renderActiveSubTabView();
+    calculateReconciliation(true);
+    flushPendingSync();
+    adjustAllTextareaHeights();
+
+    if (subTabTableBody) {
+      const newTrs = Array.from(subTabTableBody.querySelectorAll('tr'));
+      const pastedTrs = touchedRowIndices.map(idx => newTrs[idx]).filter(Boolean);
+      flashVisualFeedback(pastedTrs, 'paste-flash');
+    }
+
+    showToast(`Pasted ${parsedRows.length} row(s) in exact format.`);
+    return true;
+  }
 
   // --- SPECIAL PASTE & MULTI-LINE / MULTI-COLUMN ENGINE (Excel / WhatsApp / TSV / Multi-Row Paste) ---
   document.addEventListener('paste', (e) => {
     const target = e.target;
-    if (!target || (target.tagName !== 'INPUT' && target.tagName !== 'TEXTAREA')) return;
+    const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+    const isSubTabActive = currentView.startsWith('tab');
+    const table = isInput ? target.closest('.ledger-table') : null;
 
-    const table = target.closest('.ledger-table');
-    if (!table) return;
+    // Allow Ctrl+V paste in Sub-Tab view even when a cell range or row is selected (focus on body)
+    const canPasteToSubTab = isSubTabActive && (
+      (table && table.id === 'subTabTable') ||
+      (!isInput && (
+        (activeRangeSelection && activeRangeSelection.tableId === 'subTabTable') ||
+        (subTabTableBody && subTabTableBody.querySelector('tr.row-selected'))
+      ))
+    );
+
+    if (!table && !canPasteToSubTab) return;
 
     const clipboardData = e.clipboardData || window.clipboardData;
     if (!clipboardData) return;
@@ -4437,12 +5107,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const hasNewlines = text.includes('\n') || text.includes('\r');
     const hasTabs = text.includes('\t');
 
-    // If it has NEITHER newlines NOR tabs, proceed normally with standard single-cell paste
-    if (!hasNewlines && !hasTabs) {
+    // If inside an input with NEITHER newlines NOR tabs, proceed normally with standard single-cell paste
+    if (isInput && !hasNewlines && !hasTabs) {
       return;
     }
 
     e.preventDefault();
+
+    if (canPasteToSubTab || (table && table.id === 'subTabTable')) {
+      applySubTabPasteText(text, isInput ? target : null);
+      return;
+    }
 
     // Clean lines without stripping leading column tabs
     const rawLines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
@@ -4451,64 +5126,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (rawLines.length === 0) return;
 
-    const isSubTabView = currentView.startsWith('tab') || table.id === 'subTabTable';
-
-    if (isSubTabView) {
-      // SUB-TAB MULTI-LINE & HORIZONTAL SPREAD PASTE
-      const tabId = currentView.startsWith('tab') ? currentView : (tabsConfig[0]?.id || 'tab1');
-      const targetTr = target.closest('tr');
-      if (!targetTr || !subTabTableBody) return;
-
-      const allTrs = Array.from(subTabTableBody.querySelectorAll('tr'));
-      const startRowIdx = allTrs.indexOf(targetTr);
-      if (startRowIdx === -1) return;
-
-      recordTabUndoState(tabId);
-
-      const colKeys = ['col1', 'col2', 'col3', 'col4'];
-      let startColIdx = 0;
-      if (target.classList.contains('subtab-col-2')) startColIdx = 1;
-      else if (target.classList.contains('subtab-col-3')) startColIdx = 2;
-      else if (target.classList.contains('subtab-col-4')) startColIdx = 3;
-
-      if (!state.tabsData[tabId]) {
-        state.tabsData[tabId] = [];
-      }
-
-      rawLines.forEach((line, i) => {
-        const rowIdx = startRowIdx + i;
-        while (rowIdx >= state.tabsData[tabId].length) {
-          state.tabsData[tabId].push({ col1: '', col2: '', col3: '', col4: '' });
-        }
-
-        if (line.includes('\t')) {
-          const parts = line.split('\t');
-          parts.forEach((part, pIdx) => {
-            const colKey = colKeys[startColIdx + pIdx];
-            if (colKey) {
-              const isNumCol = (colKey !== 'col1');
-              const val = isNumCol ? part.replace(/,/g, '').trim() : part.trim();
-              state.tabsData[tabId][rowIdx][colKey] = val;
-            }
-          });
-        } else {
-          const colKey = colKeys[startColIdx];
-          if (colKey) {
-            const isNumCol = (colKey !== 'col1');
-            const val = isNumCol ? line.replace(/,/g, '').trim() : line.trim();
-            state.tabsData[tabId][rowIdx][colKey] = val;
-          }
-        }
-      });
-
-      invalidateSubTab(tabId);
-      renderActiveSubTabView();
-      calculateReconciliation(true);
-      flushPendingSync();
-      adjustAllTextareaHeights();
-      showToast(`Pasted ${rawLines.length} row(s) accurately across columns.`);
-
-    } else {
+    {
       // NARRATION TABLE MULTI-LINE & HORIZONTAL SPREAD PASTE
       const targetTr = target.closest('tr');
       if (!targetTr || !tableBody) return;
@@ -4627,6 +5245,7 @@ document.addEventListener('DOMContentLoaded', () => {
       id: typeof raw.id === 'string' ? raw.id : ('bkp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
       date: typeof raw.date === 'string' ? raw.date : '',
       tabName: typeof raw.tabName === 'string' ? raw.tabName : '',
+      note: typeof raw.note === 'string' ? raw.note : '',
       totalCol3: cleanFloat(raw.totalCol3),
       netLoss: cleanFloat(raw.netLoss),
       isManual: Boolean(raw.isManual),
@@ -4830,7 +5449,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return ym;
   }
 
-  function addBackupRecord(tabId, { date, tabName, totalCol3, netLoss, isManual, photos }) {
+  function addBackupRecord(tabId, { date, tabName, note, totalCol3, netLoss, isManual, photos }) {
     if (!isSafeBackupTabKey(tabId)) return { entry: null, syncPromise: Promise.resolve() };
     const list = groupABackupsMap.get(tabId) || [];
     const cleanPhotos = Array.isArray(photos)
@@ -4842,6 +5461,7 @@ document.addEventListener('DOMContentLoaded', () => {
       id: 'bkp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       date: String(date || ''),
       tabName: String(tabName || ''),
+      note: String(note || ''),
       totalCol3: cleanFloat(totalCol3),
       netLoss: cleanFloat(netLoss),
       isManual: Boolean(isManual),
@@ -5159,14 +5779,24 @@ document.addEventListener('DOMContentLoaded', () => {
       } else {
         filtered.forEach((entry, idx) => {
           const tr = document.createElement('tr');
+          tr.className = 'backup-row';
+          tr.setAttribute('data-backup-id', entry.id);
 
           const numTd = document.createElement('td');
           numTd.className = 'row-num-cell';
-          numTd.textContent = String(idx + 1);
+          numTd.innerHTML = `<div class="row-num-wrapper"><span class="row-num-text">${idx + 1}</span></div>`;
 
           const dateTd = document.createElement('td');
           dateTd.className = 'backup-date-cell';
-          dateTd.textContent = entry.date || '—';
+          const dateMainSpan = document.createElement('div');
+          dateMainSpan.textContent = entry.date || '—';
+          dateTd.appendChild(dateMainSpan);
+          if (entry.note) {
+            const noteSub = document.createElement('div');
+            noteSub.className = 'backup-item-note';
+            noteSub.textContent = entry.note;
+            dateTd.appendChild(noteSub);
+          }
 
           const photosTd = document.createElement('td');
           photosTd.className = 'backup-photos-cell';
@@ -5229,6 +5859,9 @@ document.addEventListener('DOMContentLoaded', () => {
               </button>
               <button type="button" class="btn-icon delete-backup-btn" title="Delete Entry">
                 <i data-lucide="trash-2"></i>
+              </button>
+              <button type="button" class="btn-icon row-transfer-btn backup-transfer-btn" data-backup-id="${entry.id}" title="Transfer Entry to Group / Sub-tab">
+                <i data-lucide="arrow-right-left"></i>
               </button>
             </div>
           `;
@@ -5416,6 +6049,962 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     });
   }
+
+  // ==========================================================================
+  // UNIVERSAL ROW TRANSFER ENGINE (Narration <-> Groups A/B/C <-> Backups)
+  // ==========================================================================
+
+  const transferModal = document.getElementById('transferModal');
+  const transferModalTitle = document.getElementById('transferModalTitle');
+  const transferModalSourceBadge = document.getElementById('transferModalSourceBadge');
+  const transferModalDestBadge = document.getElementById('transferModalDestBadge');
+  const transferDestinationsContainer = document.getElementById('transferDestinationsContainer');
+  const transferBackupOptionsBox = document.getElementById('transferBackupOptionsBox');
+  const transferBackupDateInput = document.getElementById('transferBackupDateInput');
+  const transferBackupCombineWrap = document.getElementById('transferBackupCombineWrap');
+  const transferBackupSaveStyle = document.getElementById('transferBackupSaveStyle');
+  const transferBackupPreviewText = document.getElementById('transferBackupPreviewText');
+  const cancelTransferModalBtn = document.getElementById('cancelTransferModalBtn');
+  const confirmTransferModalBtn = document.getElementById('confirmTransferModalBtn');
+  const confirmTransferBtnLabel = document.getElementById('confirmTransferBtnLabel');
+
+  let activeTransferCtx = null; // { sourceView, sourceLabel, sourceBackupTabId, canMove, items, selectedDest, mode, userToggledMode }
+
+  function isSubTabRowBlank(r) {
+    if (!r) return true;
+    const c1 = (r.col1 || '').trim();
+    const c2 = r.col2 !== undefined && r.col2 !== null ? String(r.col2).trim() : '';
+    const c3 = r.col3 !== undefined && r.col3 !== null ? String(r.col3).trim() : '';
+    const c4 = r.col4 !== undefined && r.col4 !== null ? String(r.col4).trim() : '';
+    return !c1 && !c2 && !c3 && !c4 && !r.photoId;
+  }
+
+  function insertRowsIntoSubTab(destTabId, rowsToInsert) {
+    if (!state.tabsData[destTabId] || !Array.isArray(state.tabsData[destTabId])) {
+      state.tabsData[destTabId] = [];
+    }
+    const existing = state.tabsData[destTabId];
+    if (existing.every(isSubTabRowBlank)) {
+      state.tabsData[destTabId] = rowsToInsert;
+      return;
+    }
+    // Trim trailing completely blank placeholder rows before appending
+    while (existing.length > 0 && isSubTabRowBlank(existing[existing.length - 1])) {
+      existing.pop();
+    }
+    rowsToInsert.forEach(r => existing.push(r));
+  }
+
+  function extractTransferContext(targetTrs) {
+    if (!Array.isArray(targetTrs) || targetTrs.length === 0) return null;
+
+    const items = [];
+    let sourceLabel = 'Reconciliation Ledger';
+    let canMove = true;
+    let defaultDate = new Date().toISOString().split('T')[0];
+
+    if (currentView === 'narration') {
+      sourceLabel = 'Reconciliation Ledger';
+      defaultDate = (docDateInput && docDateInput.value) || defaultDate;
+      let hasMovableManual = false;
+
+      targetTrs.forEach(tr => {
+        if (tr.classList.contains('manual-row')) {
+          hasMovableManual = true;
+          const narr = (tr.querySelector('.col-narration')?.value || '').trim();
+          const v1 = tr.querySelector('.col-1')?.value ?? '';
+          const v2 = tr.querySelector('.col-2')?.value ?? '';
+          const v3 = tr.querySelector('.col-3')?.value ?? '';
+          const hasNum = (v1 !== '' || v2 !== '' || v3 !== '');
+          const netVal = hasNum ? cleanFloat(cleanFloat(v3) - cleanFloat(v1) - cleanFloat(v2)) : 0;
+          items.push({
+            sourceGroup: 'NARR_MANUAL',
+            label: narr,
+            shade: tr.getAttribute('data-row-shade') || '',
+            photoId: '',
+            photos: [],
+            hasNum,
+            backupCol3: cleanFloat(v3),
+            netVal,
+            raw: { v1, v2, v3 },
+            trRef: tr
+          });
+        } else if (tr.hasAttribute('data-reserved-row')) {
+          const tId = tr.getAttribute('data-tab-id');
+          const tCfg = tabsConfig.find(t => t.id === tId);
+          if (!tCfg) return;
+          const tName = state.tabsMeta[tId]?.name || tCfg.defaultName;
+          const subRes = calculateSubTab(tId);
+          const tabRows = state.tabsData[tId] || [];
+          const tabPhotos = tabRows
+            .filter(r => r && r.photoId && itemPhotosCache[r.photoId])
+            .map(r => ({ photoId: r.photoId, itemName: (r.col1 || '').trim() || tName }));
+          const bCol3 = tCfg.group === 'A'
+            ? cleanFloat(subRes.totalCol3)
+            : (tCfg.group === 'C' ? cleanFloat(subRes.totalCol3) : cleanFloat(subRes.totalCol2));
+          const netVal = subRes.hasData ? cleanFloat(subRes.narrationOutput) : 0;
+
+          items.push({
+            sourceGroup: 'NARR_RESERVED',
+            reservedTabId: tId,
+            label: tName,
+            shade: tr.getAttribute('data-row-shade') || '',
+            photoId: tabPhotos[0]?.photoId || '',
+            photos: tabPhotos,
+            hasNum: Boolean(subRes.hasData),
+            backupCol3: bCol3,
+            netVal,
+            raw: {}
+          });
+        }
+      });
+
+      canMove = hasMovableManual;
+
+    } else if (currentView === 'backups') {
+      const bkpCfg = getGroupATabs().find(t => t.id === activeBackupTabId);
+      const bkpTabName = state.tabsMeta[activeBackupTabId]?.name || bkpCfg?.defaultName || 'Group A';
+      sourceLabel = `Monthly Backups · ${bkpTabName}`;
+      const list = getBackupListForTab(activeBackupTabId);
+
+      targetTrs.forEach(tr => {
+        const bId = tr.getAttribute('data-backup-id');
+        const entry = list.find(e => e.id === bId);
+        if (!entry) return;
+        const validPhotos = (Array.isArray(entry.photos) ? entry.photos : [])
+          .filter(p => p && p.photoId && itemPhotosCache[p.photoId]);
+        const fallbackLabel = validPhotos[0]?.itemName
+          || (entry.date ? `${entry.tabName || bkpTabName} (${entry.date})` : (entry.tabName || bkpTabName));
+
+        items.push({
+          sourceGroup: 'BACKUP',
+          backupId: entry.id,
+          label: (entry.note || '').trim() || fallbackLabel,
+          date: entry.date || defaultDate,
+          shade: '',
+          photoId: validPhotos[0]?.photoId || '',
+          photos: validPhotos,
+          hasNum: true,
+          backupCol3: cleanFloat(entry.totalCol3),
+          netVal: cleanFloat(entry.netLoss),
+          raw: {}
+        });
+      });
+
+      if (items[0]?.date) defaultDate = items[0].date;
+      canMove = true;
+
+    } else if (currentView.startsWith('tab')) {
+      const cfg = tabsConfig.find(t => t.id === currentView);
+      if (!cfg) return null;
+      const tName = state.tabsMeta[currentView]?.name || cfg.defaultName;
+      sourceLabel = `${tName} (Group ${cfg.group})`;
+      defaultDate = (subTabDateInput && subTabDateInput.value) || state.tabsMeta[currentView]?.date || defaultDate;
+      const tabRows = state.tabsData[currentView] || [];
+
+      targetTrs.forEach(tr => {
+        const rIdx = parseInt(tr.getAttribute('data-row-idx'), 10);
+        if (isNaN(rIdx) || !tabRows[rIdx]) return;
+        const r = tabRows[rIdx];
+        const c1Str = (r.col1 || '').trim();
+        const c2Str = r.col2 !== undefined && r.col2 !== null ? String(r.col2) : '';
+        const c3Str = r.col3 !== undefined && r.col3 !== null ? String(r.col3) : '';
+        const c4Str = r.col4 !== undefined && r.col4 !== null ? String(r.col4) : '';
+
+        const c2 = cleanFloat(c2Str);
+        const c3 = cleanFloat(c3Str);
+        const c4 = cleanFloat(c4Str);
+
+        let hasNum = false;
+        let bCol3 = 0;
+        let netVal = 0;
+
+        if (cfg.group === 'A') {
+          hasNum = (c2Str !== '' || c3Str !== '' || c4Str !== '');
+          bCol3 = c3;
+          netVal = hasNum ? cleanFloat((c2 + c3) - c4) : 0;
+        } else if (cfg.group === 'B') {
+          hasNum = (c2Str !== '' || c3Str !== '' || c4Str !== '');
+          bCol3 = c3Str !== '' ? c3 : c2;
+          netVal = c2;
+        } else if (cfg.group === 'C') {
+          hasNum = (c2Str !== '' || c3Str !== '');
+          bCol3 = c3;
+          netVal = hasNum ? cleanFloat(c2 - c3) : 0;
+        }
+
+        const pId = (r.photoId && itemPhotosCache[r.photoId]) ? r.photoId : '';
+
+        items.push({
+          sourceGroup: cfg.group,
+          sourceRowIdx: rIdx,
+          label: c1Str,
+          shade: r.shade || '',
+          photoId: pId,
+          photos: pId ? [{ photoId: pId, itemName: c1Str || tName }] : [],
+          hasNum,
+          backupCol3: bCol3,
+          netVal,
+          raw: { col1: r.col1 || '', col2: c2Str, col3: c3Str, col4: c4Str }
+        });
+      });
+
+      canMove = true;
+    }
+
+    if (items.length === 0) return null;
+
+    return {
+      sourceView: currentView,
+      sourceBackupTabId: currentView === 'backups' ? activeBackupTabId : null,
+      sourceLabel,
+      defaultDate,
+      canMove,
+      items,
+      selectedDest: null, // { type: 'backup' | 'subtab' | 'narration', id: string, group?: string, name: string }
+      mode: (canMove && currentView !== 'backups') ? 'move' : 'copy',
+      userToggledMode: false
+    };
+  }
+
+  function convertItemForSubTab(item, destGroup) {
+    const shade = item.shade || '';
+
+    // Same-group 1:1 preservation
+    if (item.sourceGroup === destGroup) {
+      const cloned = {
+        col1: item.raw.col1 || '',
+        col2: item.raw.col2 || '',
+        col3: item.raw.col3 || '',
+        col4: item.raw.col4 || '',
+        shade
+      };
+      if (destGroup === 'A' && item.photoId && itemPhotosCache[item.photoId]) {
+        cloned.photoId = item.photoId;
+      }
+      return cloned;
+    }
+
+    if (destGroup === 'A') {
+      let row;
+      if (item.sourceGroup === 'B') {
+        row = {
+          col1: item.raw.col1 || '',
+          col2: item.raw.col2 || '',
+          col3: item.raw.col3 || '',
+          col4: item.raw.col4 || '',
+          shade
+        };
+      } else if (item.sourceGroup === 'C') {
+        row = {
+          col1: item.raw.col1 || '',
+          col2: item.raw.col2 || '',
+          col3: '',
+          col4: item.raw.col3 || '',
+          shade
+        };
+      } else if (item.sourceGroup === 'NARR_MANUAL') {
+        const ded = (item.raw.v1 !== '' || item.raw.v2 !== '')
+          ? formatExact(cleanFloat(item.raw.v1) + cleanFloat(item.raw.v2))
+          : '';
+        row = {
+          col1: item.label || '',
+          col2: item.raw.v3 || '',
+          col3: '',
+          col4: ded,
+          shade
+        };
+      } else {
+        // BACKUP or NARR_RESERVED: preserve both Col 3 and Net Loss ((0 + col3) - col4 = netVal)
+        const c3Str = item.backupCol3 !== 0 ? formatExact(item.backupCol3) : '';
+        const c4Num = cleanFloat(item.backupCol3 - item.netVal);
+        const c4Str = (item.hasNum && (item.backupCol3 !== 0 || item.netVal !== 0)) ? formatExact(c4Num) : '';
+        row = {
+          col1: item.label || '',
+          col2: '',
+          col3: c3Str,
+          col4: c4Str,
+          shade
+        };
+      }
+      if (item.photoId && itemPhotosCache[item.photoId]) {
+        row.photoId = item.photoId;
+      }
+      return row;
+    }
+
+    if (destGroup === 'B') {
+      if (item.sourceGroup === 'A') {
+        if (!item.raw.col3 && !item.raw.col4) {
+          return { col1: item.raw.col1 || '', col2: item.raw.col2 || '', col3: '', col4: '', shade };
+        }
+        return {
+          col1: item.raw.col1 || '',
+          col2: item.hasNum ? formatExact(item.netVal) : '',
+          col3: item.raw.col3 || '',
+          col4: item.raw.col4 || '',
+          shade
+        };
+      }
+      if (item.sourceGroup === 'C') {
+        return {
+          col1: item.raw.col1 || '',
+          col2: item.hasNum ? formatExact(item.netVal) : '',
+          col3: item.raw.col2 || '',
+          col4: item.raw.col3 || '',
+          shade
+        };
+      }
+      if (item.sourceGroup === 'NARR_MANUAL') {
+        return {
+          col1: item.label || '',
+          col2: item.hasNum ? formatExact(item.netVal) : '',
+          col3: item.raw.v1 || '',
+          col4: item.raw.v2 || '',
+          shade
+        };
+      }
+      return {
+        col1: item.label || '',
+        col2: item.hasNum ? formatExact(item.netVal) : '',
+        col3: item.backupCol3 !== 0 ? formatExact(item.backupCol3) : '',
+        col4: '',
+        shade
+      };
+    }
+
+    // destGroup === 'C'
+    if (item.sourceGroup === 'A') {
+      const recdStr = (item.raw.col2 !== '' || item.raw.col3 !== '')
+        ? formatExact(cleanFloat(item.raw.col2) + cleanFloat(item.raw.col3))
+        : '';
+      return {
+        col1: item.raw.col1 || '',
+        col2: recdStr,
+        col3: item.raw.col4 || '',
+        col4: '',
+        shade
+      };
+    }
+    if (item.sourceGroup === 'B') {
+      return {
+        col1: item.raw.col1 || '',
+        col2: item.raw.col2 || '',
+        col3: item.raw.col3 || '',
+        col4: '',
+        shade
+      };
+    }
+    if (item.sourceGroup === 'NARR_MANUAL') {
+      const ded = (item.raw.v1 !== '' || item.raw.v2 !== '')
+        ? formatExact(cleanFloat(item.raw.v1) + cleanFloat(item.raw.v2))
+        : '';
+      return {
+        col1: item.label || '',
+        col2: item.raw.v3 || '',
+        col3: ded,
+        col4: '',
+        shade
+      };
+    }
+    // BACKUP or NARR_RESERVED
+    const hasC3 = item.backupCol3 !== 0;
+    return {
+      col1: item.label || '',
+      col2: hasC3 ? formatExact(item.backupCol3) : (item.hasNum ? formatExact(item.netVal) : ''),
+      col3: hasC3 ? formatExact(cleanFloat(item.backupCol3 - item.netVal)) : '',
+      col4: '',
+      shade
+    };
+  }
+
+  function convertItemForNarrationManual(item) {
+    const shade = item.shade || '';
+    if (item.sourceGroup === 'NARR_MANUAL') {
+      return {
+        narration: item.label || '',
+        c1: item.raw.v1 || '',
+        c2: item.raw.v2 || '',
+        c3: item.raw.v3 || '',
+        shade
+      };
+    }
+    if (item.sourceGroup === 'A') {
+      const recdStr = (item.raw.col2 !== '' || item.raw.col3 !== '')
+        ? formatExact(cleanFloat(item.raw.col2) + cleanFloat(item.raw.col3))
+        : '';
+      return {
+        narration: item.label || '',
+        c1: item.raw.col4 || '',
+        c2: '',
+        c3: recdStr,
+        shade
+      };
+    }
+    if (item.sourceGroup === 'B') {
+      return {
+        narration: item.label || '',
+        c1: '',
+        c2: '',
+        c3: item.raw.col2 || '',
+        shade
+      };
+    }
+    if (item.sourceGroup === 'C') {
+      return {
+        narration: item.label || '',
+        c1: item.raw.col3 || '',
+        c2: '',
+        c3: item.raw.col2 || '',
+        shade
+      };
+    }
+    // BACKUP or NARR_RESERVED
+    const hasC3 = item.backupCol3 !== 0;
+    return {
+      narration: item.label || '',
+      c1: hasC3 ? formatExact(cleanFloat(item.backupCol3 - item.netVal)) : '',
+      c2: '',
+      c3: hasC3 ? formatExact(item.backupCol3) : (item.hasNum ? formatExact(item.netVal) : ''),
+      shade
+    };
+  }
+
+  function updateTransferConfirmUI() {
+    if (!activeTransferCtx) return;
+    const dest = activeTransferCtx.selectedDest;
+    const isMove = activeTransferCtx.mode === 'move' && activeTransferCtx.canMove;
+
+    if (transferModalDestBadge) {
+      if (dest) {
+        const destText = dest.type === 'backup'
+          ? `Monthly Backups (${dest.name})`
+          : (dest.group ? `${dest.name} (Group ${dest.group})` : dest.name);
+        transferModalDestBadge.textContent = destText;
+        transferModalDestBadge.classList.remove('is-pending');
+        transferModalDestBadge.classList.add('is-ready');
+      } else {
+        transferModalDestBadge.textContent = 'Choose below';
+        transferModalDestBadge.classList.add('is-pending');
+        transferModalDestBadge.classList.remove('is-ready');
+      }
+    }
+
+    if (confirmTransferBtnLabel) {
+      if (!dest) {
+        confirmTransferBtnLabel.textContent = 'Select a destination';
+      } else if (dest.type === 'backup') {
+        confirmTransferBtnLabel.textContent = `Save to ${dest.name} Backup`;
+      } else {
+        confirmTransferBtnLabel.textContent = `Transfer to ${dest.name}`;
+      }
+    }
+  }
+
+  function updateTransferModeUI() {
+    if (!activeTransferCtx) return;
+    if (!activeTransferCtx.canMove) {
+      activeTransferCtx.mode = 'copy';
+    }
+    updateTransferConfirmUI();
+  }
+
+  function updateTransferBackupPreview() {
+    if (!activeTransferCtx || !transferBackupOptionsBox) return;
+    const dest = activeTransferCtx.selectedDest;
+    if (!dest || dest.type !== 'backup') {
+      transferBackupOptionsBox.classList.add('hidden');
+      return;
+    }
+
+    transferBackupOptionsBox.classList.remove('hidden');
+    const count = activeTransferCtx.items.length;
+    if (transferBackupCombineWrap) {
+      transferBackupCombineWrap.classList.toggle('hidden', count <= 1);
+    }
+
+    let sumCol3 = 0;
+    let sumLoss = 0;
+    let photoCount = 0;
+    activeTransferCtx.items.forEach(it => {
+      sumCol3 = cleanFloat(sumCol3 + cleanFloat(it.backupCol3));
+      sumLoss = cleanFloat(sumLoss + cleanFloat(it.netVal));
+      photoCount += (it.photos ? it.photos.length : 0);
+    });
+
+    const style = (count > 1 && transferBackupSaveStyle) ? transferBackupSaveStyle.value : 'combined';
+    if (transferBackupPreviewText) {
+      const modeDesc = (count > 1 && style === 'separate')
+        ? `${count} individual backup records`
+        : `1 backup record`;
+      const photoDesc = photoCount > 0 ? ` · ${photoCount} photo(s)` : '';
+      transferBackupPreviewText.textContent =
+        `Saving ${modeDesc} to ${dest.name} — Col 3 Total: ${formatExact(sumCol3)} · Net Loss: ${formatExact(sumLoss)}${photoDesc}`;
+    }
+  }
+
+  function selectTransferDestination(dest, pillEl) {
+    if (!activeTransferCtx) return;
+    activeTransferCtx.selectedDest = dest;
+
+    if (transferDestinationsContainer) {
+      transferDestinationsContainer.querySelectorAll('.transfer-dest-btn').forEach(b => {
+        b.classList.toggle('selected', b === pillEl);
+      });
+    }
+
+    // Smart mode defaults unless user manually clicked Move/Copy
+    if (!activeTransferCtx.userToggledMode) {
+      if (dest.type === 'backup' || activeTransferCtx.sourceView === 'backups' || !activeTransferCtx.canMove) {
+        activeTransferCtx.mode = 'copy';
+      } else {
+        activeTransferCtx.mode = 'move';
+      }
+      updateTransferModeUI();
+    }
+
+    updateTransferBackupPreview();
+    updateTransferConfirmUI();
+
+    if (confirmTransferModalBtn) {
+      confirmTransferModalBtn.disabled = false;
+    }
+  }
+
+  function buildTransferDestinationsUI() {
+    if (!transferDestinationsContainer || !activeTransferCtx) return;
+    transferDestinationsContainer.innerHTML = '';
+
+    const groupATabs = tabsConfig.filter(t => t.group === 'A');
+    const groupBTabs = tabsConfig.filter(t => t.group === 'B');
+    const groupCTabs = tabsConfig.filter(t => t.group === 'C');
+
+    const appendGroupBlock = (title, badgeClass, options, extraBlockClass = '', extraBtnClass = '') => {
+      if (!options || options.length === 0) return;
+      const block = document.createElement('div');
+      block.className = `transfer-dest-group ${extraBlockClass}`.trim();
+
+      const heading = document.createElement('div');
+      heading.className = 'transfer-dest-group-title';
+      heading.innerHTML = `<span class="transfer-group-dot ${badgeClass}"></span><span>${escapeHtml(title)}</span>`;
+      block.appendChild(heading);
+
+      const pillsWrap = document.createElement('div');
+      pillsWrap.className = 'transfer-dest-pills';
+
+      options.forEach(opt => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `transfer-dest-btn ${extraBtnClass}`.trim();
+        btn.textContent = opt.label;
+        btn.addEventListener('click', () => selectTransferDestination(opt, btn));
+        pillsWrap.appendChild(btn);
+      });
+
+      block.appendChild(pillsWrap);
+      transferDestinationsContainer.appendChild(block);
+    };
+
+    const backupOptions = groupATabs
+      .filter(t => !(activeTransferCtx.sourceView === 'backups' && t.id === activeTransferCtx.sourceBackupTabId))
+      .map(t => {
+        const name = state.tabsMeta[t.id]?.name || t.defaultName;
+        return { type: 'backup', id: t.id, name, label: name };
+      });
+
+    const grpAOptions = groupATabs
+      .filter(t => t.id !== activeTransferCtx.sourceView)
+      .map(t => {
+        const name = state.tabsMeta[t.id]?.name || t.defaultName;
+        return { type: 'subtab', group: 'A', id: t.id, name, label: name };
+      });
+
+    const grpBOptions = groupBTabs
+      .filter(t => t.id !== activeTransferCtx.sourceView)
+      .map(t => {
+        const name = state.tabsMeta[t.id]?.name || t.defaultName;
+        return { type: 'subtab', group: 'B', id: t.id, name, label: name };
+      });
+
+    const grpCOptions = groupCTabs
+      .filter(t => t.id !== activeTransferCtx.sourceView)
+      .map(t => {
+        const name = state.tabsMeta[t.id]?.name || t.defaultName;
+        return { type: 'subtab', group: 'C', id: t.id, name, label: name };
+      });
+
+    const narrationOptions = (activeTransferCtx.sourceView !== 'narration')
+      ? [{ type: 'narration', id: 'narration', name: 'Reconciliation Ledger', label: 'Main · Reconciliation Ledger' }]
+      : [];
+
+    if (activeTransferCtx.sourceView !== 'backups') {
+      appendGroupBlock('Save to Monthly Backups?', 'dot-bkp', backupOptions, 'is-backup-group', 'is-backup-btn');
+    }
+    appendGroupBlock('Group A', 'dot-a', grpAOptions);
+    appendGroupBlock('Group B', 'dot-b', grpBOptions);
+    appendGroupBlock('Group C', 'dot-c', grpCOptions);
+    appendGroupBlock('Main / Reconciliation', 'dot-main', narrationOptions, 'is-main-group');
+    if (activeTransferCtx.sourceView === 'backups') {
+      appendGroupBlock('Other Monthly Backups', 'dot-bkp', backupOptions, 'is-backup-group', 'is-backup-btn');
+    }
+  }
+
+  function openTransferModal(targetTrs) {
+    if (!transferModal) return;
+    const ctx = extractTransferContext(targetTrs);
+    if (!ctx) {
+      showToast('Select at least one valid row to transfer.');
+      return;
+    }
+
+    activeTransferCtx = ctx;
+    const count = ctx.items.length;
+
+    if (transferModalTitle) {
+      transferModalTitle.textContent = count === 1 ? 'Transfer 1 Row' : `Transfer ${count} Selected Rows`;
+    }
+    if (transferModalSourceBadge) {
+      transferModalSourceBadge.textContent = ctx.sourceLabel;
+    }
+    if (transferBackupDateInput) {
+      transferBackupDateInput.value = ctx.defaultDate;
+    }
+    if (transferBackupSaveStyle) {
+      transferBackupSaveStyle.value = 'combined';
+    }
+    if (confirmTransferModalBtn) {
+      confirmTransferModalBtn.disabled = true;
+    }
+
+    updateTransferModeUI();
+    buildTransferDestinationsUI();
+    updateTransferBackupPreview();
+    updateTransferConfirmUI();
+
+    transferModal.classList.remove('hidden');
+    refreshIcons(transferModal);
+  }
+
+  function closeTransferModal() {
+    if (!transferModal) return;
+    transferModal.classList.add('hidden');
+    activeTransferCtx = null;
+  }
+
+  function executeTransfer() {
+    if (!activeTransferCtx || !activeTransferCtx.selectedDest) return;
+
+    const ctx = activeTransferCtx;
+    const dest = ctx.selectedDest;
+    const isMove = ctx.mode === 'move' && ctx.canMove;
+    const items = ctx.items;
+
+    // 1. Record Undo State on Source & Destination before mutating
+    if (ctx.sourceView === 'narration' && isMove) {
+      recordNarrationUndoState();
+    } else if (ctx.sourceView.startsWith('tab') && isMove) {
+      recordTabUndoState(ctx.sourceView);
+    }
+
+    if (dest.type === 'narration') {
+      recordNarrationUndoState();
+    } else if (dest.type === 'subtab') {
+      recordTabUndoState(dest.id);
+    }
+
+    // 2. Write to Destination
+    if (dest.type === 'subtab') {
+      const convertedRows = items.map(it => convertItemForSubTab(it, dest.group));
+      insertRowsIntoSubTab(dest.id, convertedRows);
+      invalidateSubTab(dest.id);
+    } else if (dest.type === 'narration') {
+      items.forEach(it => {
+        const manualData = convertItemForNarrationManual(it);
+        createManualRowElement(manualData);
+      });
+      updateRowIndices();
+    } else if (dest.type === 'backup') {
+      const bkpDate = (transferBackupDateInput && transferBackupDateInput.value) || ctx.defaultDate;
+      const style = (items.length > 1 && transferBackupSaveStyle) ? transferBackupSaveStyle.value : 'combined';
+
+      if (items.length === 1 || style === 'combined') {
+        let sumCol3 = 0;
+        let sumLoss = 0;
+        const allPhotos = [];
+        const labels = [];
+
+        items.forEach(it => {
+          sumCol3 = cleanFloat(sumCol3 + cleanFloat(it.backupCol3));
+          sumLoss = cleanFloat(sumLoss + cleanFloat(it.netVal));
+          if (it.label) labels.push(it.label);
+          if (Array.isArray(it.photos)) {
+            it.photos.forEach(p => {
+              if (p && p.photoId && itemPhotosCache[p.photoId]) {
+                allPhotos.push({ photoId: p.photoId, itemName: p.itemName || it.label || '' });
+              }
+            });
+          }
+        });
+
+        addBackupRecord(dest.id, {
+          date: bkpDate,
+          tabName: dest.name,
+          note: labels.join(', ').slice(0, 120),
+          totalCol3: sumCol3,
+          netLoss: sumLoss,
+          isManual: false,
+          photos: allPhotos
+        });
+      } else {
+        items.forEach(it => {
+          addBackupRecord(dest.id, {
+            date: bkpDate,
+            tabName: dest.name,
+            note: (it.label || '').slice(0, 120),
+            totalCol3: cleanFloat(it.backupCol3),
+            netLoss: cleanFloat(it.netVal),
+            isManual: false,
+            photos: Array.isArray(it.photos) ? it.photos : []
+          });
+        });
+      }
+
+      activeBackupTabId = dest.id;
+      if (selectedBackupMonth !== 'ALL' && selectedBackupMonth !== 'CUSTOM' && bkpDate.slice(0, 7) !== selectedBackupMonth) {
+        selectedBackupMonth = bkpDate.slice(0, 7);
+      }
+    }
+
+    // 3. Remove from Source if Mode === 'move'
+    if (isMove) {
+      if (ctx.sourceView.startsWith('tab')) {
+        const srcRows = state.tabsData[ctx.sourceView];
+        if (Array.isArray(srcRows)) {
+          const indicesDesc = items
+            .map(it => it.sourceRowIdx)
+            .filter(idx => typeof idx === 'number' && !isNaN(idx))
+            .sort((a, b) => b - a);
+
+          const potentiallyFreedPhotos = [];
+          indicesDesc.forEach(idx => {
+            if (srcRows[idx]) {
+              if (srcRows[idx].photoId) potentiallyFreedPhotos.push(srcRows[idx].photoId);
+              srcRows.splice(idx, 1);
+            }
+          });
+
+          if (srcRows.length === 0) {
+            srcRows.push({ col1: '', col2: '', col3: '', col4: '', shade: '' });
+          }
+
+          potentiallyFreedPhotos.forEach(pid => deleteItemPhotoIfUnused(pid));
+          invalidateSubTab(ctx.sourceView);
+        }
+      } else if (ctx.sourceView === 'narration') {
+        items.forEach(it => {
+          if (it.sourceGroup === 'NARR_MANUAL' && it.trRef && it.trRef.parentNode) {
+            it.trRef.remove();
+          }
+        });
+        updateRowIndices();
+      } else if (ctx.sourceView === 'backups' && ctx.sourceBackupTabId) {
+        const idsToRemove = new Set(items.map(it => it.backupId).filter(Boolean));
+        const list = getBackupListForTab(ctx.sourceBackupTabId);
+        const removedPhotos = [];
+        list.forEach(entry => {
+          if (idsToRemove.has(entry.id) && Array.isArray(entry.photos)) {
+            entry.photos.forEach(p => { if (p?.photoId) removedPhotos.push(p.photoId); });
+          }
+        });
+        groupABackupsMap.set(ctx.sourceBackupTabId, list.filter(e => !idsToRemove.has(e.id)));
+        removedPhotos.forEach(pid => deleteItemPhotoIfUnused(pid));
+        saveGroupABackupsAndSync();
+      }
+    }
+
+    // 4. Refresh Views, Clear Selection & Sync
+    clearRowSelection();
+
+    if (currentView.startsWith('tab')) {
+      renderActiveSubTabView();
+    } else if (currentView === 'backups') {
+      renderBackupsView();
+    } else {
+      adjustAllTextareaHeights();
+    }
+
+    calculateReconciliation(true);
+    flushPendingSync();
+
+    const verb = isMove ? 'Moved' : 'Copied';
+    const destDisplay = dest.type === 'backup' ? `Monthly Backups (${dest.name})` : dest.name;
+    closeTransferModal();
+    showToast(`${verb} ${items.length} row(s) to ${destDisplay}.`);
+  }
+
+  if (transferBackupSaveStyle) {
+    transferBackupSaveStyle.addEventListener('change', updateTransferBackupPreview);
+  }
+
+  if (cancelTransferModalBtn) {
+    cancelTransferModalBtn.addEventListener('click', closeTransferModal);
+  }
+
+  if (confirmTransferModalBtn) {
+    confirmTransferModalBtn.addEventListener('click', executeTransfer);
+  }
+
+  if (transferModal) {
+    transferModal.addEventListener('click', (e) => {
+      if (e.target === transferModal) closeTransferModal();
+    });
+  }
+
+  const stickyCopySelectedBtn = document.getElementById('stickyCopySelectedBtn');
+  if (stickyCopySelectedBtn) {
+    stickyCopySelectedBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const selected = getSelectedRows();
+      if (selected.length === 0) {
+        showToast('Click or drag row numbers (#) to select rows first.');
+        return;
+      }
+      const tableId = selected[0].closest('.ledger-table')?.id || '';
+      const cleanRows = selected
+        .map(tr => extractRowCellsForExcel(tr, tableId))
+        .filter(r => r && r.length > 0);
+      if (cleanRows.length > 0) {
+        const ok = await copyGridToClipboardAsync(cleanRows, `Copied ${cleanRows.length} selected row(s) for Excel!`);
+        if (ok) flashVisualFeedback(selected, 'copy-flash');
+      }
+    });
+  }
+
+  if (subTabCopyBtn) {
+    subTabCopyBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!subTabTableBody) return;
+
+      // 1. If a cell range is selected in subTabTable, copy that range
+      if (activeRangeSelection && activeRangeSelection.tableId === 'subTabTable' && activeRangeSelection.cells.length > 0) {
+        const allRows = activeRangeSelection.allRows || getTableDataRows(subTabTable);
+        const isSubTabGroupA = (getActiveSubTabGroup() === 'A');
+        const extractedRows = [];
+
+        for (let r = activeRangeSelection.minRow; r <= activeRangeSelection.maxRow; r++) {
+          const tr = allRows[r];
+          if (!tr) continue;
+          if (tr.classList.contains('summary-tr')) {
+            const fullSummary = extractRowCellsForExcel(tr, 'subTabTable');
+            const summaryRow = [];
+            for (let c = activeRangeSelection.minCol; c <= activeRangeSelection.maxCol; c++) {
+              summaryRow.push(isSubTabGroupA ? (c === 1 ? (fullSummary[0] || '') : (fullSummary[c] || '')) : (fullSummary[c - 1] || ''));
+              if (c === 1 && isSubTabGroupA && activeRangeSelection.maxCol >= 2) summaryRow.push('');
+            }
+            extractedRows.push(summaryRow);
+          } else {
+            const rowData = [];
+            for (let c = activeRangeSelection.minCol; c <= activeRangeSelection.maxCol; c++) {
+              const td = tr.querySelector(`td[data-col-idx="${c}"]`);
+              const input = td ? td.querySelector('input, textarea') : null;
+              rowData.push(td ? (input ? input.value : td.innerText.replace(/\s+/g, ' ').trim()) : '');
+              if (c === 1 && isSubTabGroupA && activeRangeSelection.maxCol >= 2) rowData.push('');
+            }
+            extractedRows.push(rowData);
+          }
+        }
+
+        if (extractedRows.length > 0) {
+          const ok = await copyGridToClipboardAsync(extractedRows, `Copied ${extractedRows.length} row(s) [${extractedRows[0].length} col(s)] for Excel!`);
+          if (ok) flashVisualFeedback(activeRangeSelection.cells, 'copy-flash');
+          return;
+        }
+      }
+
+      // 2. If rows are selected via # column, copy those rows
+      const selectedTrs = Array.from(subTabTableBody.querySelectorAll('tr.row-selected'));
+      if (selectedTrs.length > 0) {
+        const cleanRows = selectedTrs.map(tr => extractRowCellsForExcel(tr, 'subTabTable')).filter(r => r && r.length > 0);
+        if (cleanRows.length > 0) {
+          const ok = await copyGridToClipboardAsync(cleanRows, `Copied ${cleanRows.length} selected row(s) for Excel!`);
+          if (ok) flashVisualFeedback(selectedTrs, 'copy-flash');
+          return;
+        }
+      }
+
+      // 3. Otherwise, copy all data rows in the active sub-tab
+      const allDataTrs = Array.from(subTabTableBody.querySelectorAll('tr'));
+      const cleanRows = allDataTrs.map(tr => extractRowCellsForExcel(tr, 'subTabTable')).filter(r => r && r.length > 0);
+      const hasAnyValue = cleanRows.some(r => r.some(cell => String(cell).trim() !== ''));
+      if (!hasAnyValue) {
+        showToast('No data rows to copy.');
+        return;
+      }
+      const ok = await copyGridToClipboardAsync(cleanRows, `Copied all ${cleanRows.length} row(s) for Excel!`);
+      if (ok) flashVisualFeedback(allDataTrs, 'copy-flash');
+    });
+  }
+
+  if (subTabPasteBtn) {
+    subTabPasteBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!currentView.startsWith('tab')) return;
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.readText) {
+          showToast('Click a cell and press Ctrl+V to paste from Excel.');
+          return;
+        }
+        const text = await navigator.clipboard.readText();
+        if (!text || !text.trim()) {
+          showToast('Clipboard is empty.');
+          return;
+        }
+        applySubTabPasteText(text, null);
+      } catch (err) {
+        showToast('Clipboard permission needed — click a cell and press Ctrl+V.');
+      }
+    });
+  }
+
+  const stickyTransferSelectedBtn = document.getElementById('stickyTransferSelectedBtn');
+  if (stickyTransferSelectedBtn) {
+    stickyTransferSelectedBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const selected = getSelectedRows();
+      if (selected.length === 0) {
+        showToast('Click or drag row numbers (#) to select rows first.');
+        return;
+      }
+      openTransferModal(selected);
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    const transferBtn = e.target.closest('.row-transfer-btn');
+    if (!transferBtn) return;
+    e.stopPropagation();
+    const tr = transferBtn.closest('tr');
+    if (!tr) return;
+    const selected = getSelectedRows();
+    const targetTrs = (selected.length > 0 && selected.includes(tr)) ? selected : [tr];
+    openTransferModal(targetTrs);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (transferModal && !transferModal.classList.contains('hidden')) {
+      closeTransferModal();
+    }
+    if (photoSourceModal && !photoSourceModal.classList.contains('hidden')) {
+      closePhotoSourceModal(true);
+    }
+    if (cameraCaptureModal && !cameraCaptureModal.classList.contains('hidden')) {
+      closeCameraCaptureModal(true);
+    }
+    if (photoCropModal && !photoCropModal.classList.contains('hidden')) {
+      closePhotoCropModal();
+    }
+  });
 
   // Start Application
   init();
