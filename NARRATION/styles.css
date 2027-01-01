@@ -624,7 +624,8 @@ body {
 
 .sidebar-tab-btn:hover .sidebar-nav-icon,
 .sidebar-tab-btn.active .sidebar-nav-icon,
-.sidebar-backups-btn.active .sidebar-backups-icon {
+.sidebar-backups-btn.active .sidebar-backups-icon,
+.sidebar-difference-btn.active .sidebar-difference-icon {
   color: #ffffff;
 }
 
@@ -2486,6 +2487,39 @@ tr.drag-over-bottom td {
 }
 
 /* ==========================================================================
+   STANDALONE DIFFERENCE SHEET
+   ========================================================================== */
+.col-diff-date-th {
+  width: 145px;
+  min-width: 132px;
+  text-align: left;
+}
+
+.difference-ledger-table .col-val-th {
+  width: 118px;
+  min-width: 98px;
+}
+
+.difference-ledger-table .col-action-th {
+  width: 88px;
+  min-width: 82px;
+}
+
+.cell-input.diff-col-date {
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 0.4rem 0.55rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.difference-ledger-table tfoot .summary-tr td {
+  height: 42px;
+}
+
+/* ==========================================================================
    GROUP A ITEM PHOTOS, HOVER PREVIEW & CROPPER
    ========================================================================== */
 .subtab-ledger-table[data-tab-group="A"] {
@@ -3223,6 +3257,10 @@ body.is-exporting-image .cell-textarea {
 
   .ledger-table {
     min-width: 730px;
+  }
+
+  .difference-ledger-table {
+    min-width: 660px;
   }
 
   .sticky-color-panel {

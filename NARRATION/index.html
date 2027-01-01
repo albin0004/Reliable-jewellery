@@ -370,6 +370,89 @@
             </div>
           </section>
 
+          <!-- VIEW 4: Standalone Difference Sheet View -->
+          <section class="table-card view-panel hidden" id="differenceView">
+            <div class="table-header-row subtab-header-row">
+              <div class="subtab-header-left">
+                <button id="diffBackBtn" class="btn btn-ghost btn-sm back-to-narration-btn" title="Back to Reconciliation Ledger">
+                  <i data-lucide="arrow-left"></i>
+                  <span>Ledger</span>
+                </button>
+                <span class="header-v-divider" aria-hidden="true"></span>
+                <div class="subtab-title-wrapper">
+                  <div class="tab-title-edit-container">
+                    <h2 class="subtab-title-text">Difference</h2>
+                  </div>
+                </div>
+              </div>
+
+              <div class="toolbar-cluster">
+                <div class="table-actions" data-html2canvas-ignore="true">
+                  <button id="diffUndoBtn" class="btn btn-ghost btn-sm undo-tab-btn" title="Undo last action (Ctrl+Z)" disabled>
+                    <i data-lucide="undo-2"></i>
+                    <span>Undo</span>
+                  </button>
+                  <button id="diffAddRowBtn" class="btn btn-outline btn-sm">
+                    <i data-lucide="plus"></i>
+                    <span>Add Row</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Totals Metric Cards -->
+            <div id="differenceMetricsArea" class="subtab-metrics-container">
+              <div class="metric-card">
+                <span class="metric-card-label">Total Value 1</span>
+                <span class="metric-card-val" id="diffMetricTotalVal1">—</span>
+              </div>
+              <div class="metric-card">
+                <span class="metric-card-label">Total Value 2</span>
+                <span class="metric-card-val" id="diffMetricTotalVal2">—</span>
+              </div>
+              <div class="metric-card highlight">
+                <span class="metric-card-label">Total Value 3 (Difference)</span>
+                <span class="metric-card-val" id="diffMetricTotalVal3">—</span>
+              </div>
+            </div>
+
+            <!-- Difference Sheet Table (No Number Column; Date, Item Name, Value 1, Value 2, Value 3, Action) -->
+            <div class="table-responsive">
+              <table class="ledger-table difference-ledger-table" id="differenceTable">
+                <thead>
+                  <tr>
+                    <th class="col-diff-date-th" data-col-idx="1">Date</th>
+                    <th class="col-narration-th" data-col-idx="2">Item Name</th>
+                    <th class="col-val-th" data-col-idx="3">Value 1</th>
+                    <th class="col-val-th" data-col-idx="4">Value 2</th>
+                    <th class="col-res-th" data-col-idx="5" title="Auto-calculated: Value 1 − Value 2">Value 3</th>
+                    <th class="col-action-th no-capture-cell" data-html2canvas-ignore="true">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="differenceTableBody">
+                  <!-- Dynamically populated rows -->
+                </tbody>
+                <tfoot id="differenceTableFoot">
+                  <tr class="summary-tr summary-recd-tr" data-summary-row="true">
+                    <td colspan="2" class="summary-label-cell summary-label-left">Total</td>
+                    <td class="summary-value-cell" id="diffFootTotalVal1" data-col-idx="3"></td>
+                    <td class="summary-value-cell" id="diffFootTotalVal2" data-col-idx="4"></td>
+                    <td class="summary-value-cell summary-accent-val" id="diffFootTotalVal3" data-col-idx="5"></td>
+                    <td class="no-capture-cell summary-spacer-cell" data-html2canvas-ignore="true"></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <!-- Bottom Add Row Action -->
+            <div class="subtab-bottom-actions" data-html2canvas-ignore="true">
+              <button id="diffBottomAddRowBtn" class="add-row-inline-btn subtab-add-inline-btn" type="button">
+                <i data-lucide="plus"></i>
+                <span>Add row</span>
+              </button>
+            </div>
+          </section>
+
         </main>
 
       </div>
