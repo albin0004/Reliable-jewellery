@@ -61,6 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
     RESERVED_SHADES: 'narration_reserved_shades_v9',
     GROUP_A_BACKUPS: 'narration_group_a_backups_v1',
     ITEM_PHOTOS: 'narration_item_photos_v1',
+    DIFFERENCE_SHEET: 'narration_difference_sheet_v1',
     // Fallback legacy keys
     LEGACY_ROWS_V8: 'narration_reconciliation_rows_v8',
     LEGACY_META_V8: 'narration_tabs_meta_v8',
@@ -842,6 +843,21 @@ document.addEventListener('DOMContentLoaded', () => {
   const backupFootCol3Total = document.getElementById('backupFootCol3Total');
   const backupFootNetLossTotal = document.getElementById('backupFootNetLossTotal');
 
+  // Standalone Difference Sheet View Elements
+  const differenceView = document.getElementById('differenceView');
+  const diffBackBtn = document.getElementById('diffBackBtn');
+  const diffUndoBtn = document.getElementById('diffUndoBtn');
+  const diffAddRowBtn = document.getElementById('diffAddRowBtn');
+  const diffBottomAddRowBtn = document.getElementById('diffBottomAddRowBtn');
+  const diffMetricTotalVal1 = document.getElementById('diffMetricTotalVal1');
+  const diffMetricTotalVal2 = document.getElementById('diffMetricTotalVal2');
+  const diffMetricTotalVal3 = document.getElementById('diffMetricTotalVal3');
+  const differenceTable = document.getElementById('differenceTable');
+  const differenceTableBody = document.getElementById('differenceTableBody');
+  const diffFootTotalVal1 = document.getElementById('diffFootTotalVal1');
+  const diffFootTotalVal2 = document.getElementById('diffFootTotalVal2');
+  const diffFootTotalVal3 = document.getElementById('diffFootTotalVal3');
+
   // Manual Backup Entry Modal Elements
   const manualBackupModal = document.getElementById('manualBackupModal');
   const manualBackupModalTitle = document.getElementById('manualBackupModalTitle');
@@ -1085,6 +1101,15 @@ document.addEventListener('DOMContentLoaded', () => {
         ? `Undo last action in Narration (${count} available - Ctrl+Z)` 
         : `No actions to undo in Narration`;
     }
+
+    if (diffUndoBtn) {
+      const stack = tabUndoStacks['difference'] || [];
+      const count = stack.length;
+      diffUndoBtn.disabled = (count === 0);
+      diffUndoBtn.title = count > 0
+        ? `Undo last action in Difference (${count} available - Ctrl+Z)`
+        : `No actions to undo in Difference`;
+    }
   }
 
   // --- Cell Editing Undo Session Activity Tracker ---
@@ -1113,6 +1138,17 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             activeEditSnapshot = null;
           }
+        } else if (activeEditTabId === 'difference') {
+          const currentSnap = getDifferenceSnapshot();
+          if (!areDifferenceSnapshotsEqual(activeEditSnapshot, currentSnap)) {
+            const stack = tabUndoStacks['difference'] || (tabUndoStacks['difference'] = []);
+            if (stack.length === 0 || !areDifferenceSnapshotsEqual(stack[stack.length - 1], activeEditSnapshot)) {
+              stack.push(activeEditSnapshot);
+              if (stack.length > MAX_UNDO_STACK_SIZE) stack.shift();
+              updateUndoButtonsUI();
+            }
+            activeEditSnapshot = null;
+          }
         }
       }
     }
@@ -1127,6 +1163,9 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (currentView === 'narration' && narrationView && narrationView.contains(activeEl)) {
           activeEditTabId = 'narration';
           activeEditSnapshot = getNarrationSnapshot();
+        } else if (currentView === 'difference' && differenceView && differenceView.contains(activeEl)) {
+          activeEditTabId = 'difference';
+          activeEditSnapshot = getDifferenceSnapshot();
         }
       }
     }, 1200);
@@ -1148,6 +1187,11 @@ document.addEventListener('DOMContentLoaded', () => {
         activeEditTabId = 'narration';
         activeEditSnapshot = getNarrationSnapshot();
       }
+    } else if (currentView === 'difference') {
+      if (differenceView && differenceView.contains(target)) {
+        activeEditTabId = 'difference';
+        activeEditSnapshot = getDifferenceSnapshot();
+      }
     }
   });
 
@@ -1163,6 +1207,12 @@ document.addEventListener('DOMContentLoaded', () => {
   if (narrationUndoBtn) {
     narrationUndoBtn.addEventListener('click', () => {
       undoNarrationAction();
+    });
+  }
+
+  if (diffUndoBtn) {
+    diffUndoBtn.addEventListener('click', () => {
+      undoDifferenceAction();
     });
   }
 
@@ -1446,7 +1496,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (textareaResizeScheduled) return;
     textareaResizeScheduled = true;
     requestAnimationFrame(() => {
-      const textareas = document.querySelectorAll('.col-narration, .subtab-col-1');
+      const textareas = document.querySelectorAll('.col-narration, .subtab-col-1, .diff-col-item');
       textareas.forEach(textarea => {
         const currentHeight = textarea.offsetHeight;
         textarea.style.height = 'auto';
@@ -2631,16 +2681,25 @@ document.addEventListener('DOMContentLoaded', () => {
       narrationView.classList.remove('hidden');
       subTabContentArea.classList.add('hidden');
       if (backupsView) backupsView.classList.add('hidden');
+      if (differenceView) differenceView.classList.add('hidden');
       calculateReconciliation(false);
       adjustAllTextareaHeights();
     } else if (viewId === 'backups') {
       narrationView.classList.add('hidden');
       subTabContentArea.classList.add('hidden');
+      if (differenceView) differenceView.classList.add('hidden');
       if (backupsView) backupsView.classList.remove('hidden');
       renderBackupsView();
+    } else if (viewId === 'difference') {
+      narrationView.classList.add('hidden');
+      subTabContentArea.classList.add('hidden');
+      if (backupsView) backupsView.classList.add('hidden');
+      if (differenceView) differenceView.classList.remove('hidden');
+      renderDifferenceView();
     } else {
       narrationView.classList.add('hidden');
       if (backupsView) backupsView.classList.add('hidden');
+      if (differenceView) differenceView.classList.add('hidden');
       subTabContentArea.classList.remove('hidden');
       renderActiveSubTabView();
     }
@@ -2713,6 +2772,21 @@ document.addEventListener('DOMContentLoaded', () => {
       switchView('backups');
     });
     sidebarTabsList.appendChild(backupsBtn);
+
+    // 3. Standalone Difference Sheet Navigation Button
+    const differenceBtn = document.createElement('button');
+    differenceBtn.className = `sidebar-tab-btn sidebar-primary-btn sidebar-difference-btn ${currentView === 'difference' ? 'active' : ''}`;
+    differenceBtn.setAttribute('data-sidebar-id', 'difference');
+    differenceBtn.innerHTML = `
+      <div class="sidebar-tab-left">
+        <i data-lucide="calculator" class="sidebar-nav-icon sidebar-difference-icon"></i>
+        <span class="sidebar-tab-name">Difference</span>
+      </div>
+    `;
+    differenceBtn.addEventListener('click', () => {
+      switchView('difference');
+    });
+    sidebarTabsList.appendChild(differenceBtn);
 
     // Groups A, B, and C definitions
     const groups = [
@@ -2791,6 +2865,8 @@ document.addEventListener('DOMContentLoaded', () => {
       labelEl.textContent = 'Reconciliation';
     } else if (currentView === 'backups') {
       labelEl.textContent = 'Monthly Backups';
+    } else if (currentView === 'difference') {
+      labelEl.textContent = 'Difference';
     } else {
       const cfg = tabsConfig.find(t => t.id === currentView);
       labelEl.textContent = state.tabsMeta[currentView]?.name || cfg?.defaultName || 'Sheet';
@@ -3095,6 +3171,8 @@ document.addEventListener('DOMContentLoaded', () => {
           applyIncomingState(event.data.payload);
         } else if (event && event.data && event.data.type === 'NAR_BACKUPS_SYNC') {
           applyIncomingBackups(event.data.payload);
+        } else if (event && event.data && event.data.type === 'NAR_DIFFERENCE_SYNC') {
+          applyIncomingDifferenceSheet(event.data.payload);
         }
       };
     } catch (e) {
@@ -3126,6 +3204,9 @@ document.addEventListener('DOMContentLoaded', () => {
           })
           .on('broadcast', { event: 'backups_update' }, ({ payload }) => {
             applyIncomingBackups(payload);
+          })
+          .on('broadcast', { event: 'difference_update' }, ({ payload }) => {
+            applyIncomingDifferenceSheet(payload);
           })
           .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
@@ -3163,6 +3244,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let firebaseDbRef = null;
   let firebaseBackupsRef = null;
+  let firebaseDifferenceRef = null;
 
   function initFirebaseSync() {
     if (typeof firebase === 'undefined') {
@@ -3183,6 +3265,7 @@ document.addEventListener('DOMContentLoaded', () => {
       firebaseDbRef = db.ref('narration_isolated_projects/narration_stock_ledger_v1');
       firebaseBackupsRef = db.ref('narration_isolated_projects/narration_group_a_backups_v1');
       firebasePhotosRef = db.ref('narration_isolated_projects/narration_item_photos_v1');
+      firebaseDifferenceRef = db.ref('narration_isolated_projects/narration_difference_sheet_v1');
 
       const connectedRef = db.ref('.info/connected');
       connectedRef.on('value', (snap) => {
@@ -3216,6 +3299,19 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }, (err) => {
           console.warn('Firebase backups node sync warning:', err);
+        });
+      }
+
+      if (firebaseDifferenceRef) {
+        firebaseDifferenceRef.on('value', (snapshot) => {
+          if (isDifferenceLocalUpdate) return;
+          const data = snapshot.val();
+          if (!data) return;
+          if (data.deviceId !== syncDeviceId) {
+            applyIncomingDifferenceSheet(data);
+          }
+        }, (err) => {
+          console.warn('Firebase difference sheet sync warning:', err);
         });
       }
 
@@ -3641,6 +3737,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return tableBody;
     } else if (currentView === 'backups') {
       return backupLogTableBody;
+    } else if (currentView === 'difference') {
+      return differenceTableBody;
     } else {
       return subTabTableBody;
     }
@@ -3675,7 +3773,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const bkpSelected = backupLogTableBody ? backupLogTableBody.querySelectorAll('tr.row-selected').length : 0;
     const activeSelected = (currentView === 'narration')
       ? narrSelected
-      : (currentView === 'backups' ? bkpSelected : subSelected);
+      : (currentView === 'backups'
+        ? bkpSelected
+        : (currentView === 'difference' ? 0 : subSelected));
 
     if (narrBadge) {
       narrBadge.textContent = `${narrSelected} selected`;
@@ -3699,6 +3799,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function applyShadeToRows(targetRows, shade) {
     if (!targetRows || targetRows.length === 0) return;
+
+    if (currentView === 'difference') {
+      recordDifferenceUndoState();
+      targetRows.forEach(tr => {
+        if (shade) tr.setAttribute('data-row-shade', shade);
+        else tr.removeAttribute('data-row-shade');
+        const rIdx = parseInt(tr.getAttribute('data-row-idx'), 10);
+        if (!isNaN(rIdx) && differenceRows[rIdx]) {
+          differenceRows[rIdx].shade = shade;
+        }
+      });
+      saveDifferenceSheetAndSync(true);
+      clearRowSelection();
+      const name = getShadeDisplayName(shade);
+      showToast(shade ? `${name} applied to ${targetRows.length} row(s).` : `Cleared background color for ${targetRows.length} row(s).`);
+      return;
+    }
 
     if (currentView === 'narration') {
       recordNarrationUndoState();
@@ -3842,6 +3959,20 @@ document.addEventListener('DOMContentLoaded', () => {
       if (resetAllBtn) {
         resetAllBtn.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (currentView === 'difference') {
+            recordDifferenceUndoState();
+            differenceRows.forEach(r => {
+              if (r) r.shade = '';
+            });
+            if (differenceTableBody) {
+              differenceTableBody.querySelectorAll('tr[data-row-shade]').forEach(tr => {
+                tr.removeAttribute('data-row-shade');
+              });
+            }
+            saveDifferenceSheetAndSync(true);
+            showToast('All row colors reverted to default theme.');
+            return;
+          }
           if (currentView === 'narration') {
             recordNarrationUndoState();
             // Revert all reserved rows in reconciliation
@@ -4106,6 +4237,11 @@ document.addEventListener('DOMContentLoaded', () => {
             e.preventDefault();
             undoNarrationAction();
           }
+        } else if (currentView === 'difference') {
+          if (tabUndoStacks['difference'] && tabUndoStacks['difference'].length > 0) {
+            e.preventDefault();
+            undoDifferenceAction();
+          }
         } else if (currentView && currentView.startsWith('tab')) {
           if (tabUndoStacks[currentView] && tabUndoStacks[currentView].length > 0) {
             e.preventDefault();
@@ -4179,6 +4315,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
       // Recover Group A Monthly Backups independently
       loadGroupABackupsFromStorage();
+
+      // Recover Standalone Difference Sheet independently
+      loadDifferenceSheetFromStorage();
 
     } catch (e) {
       console.error('Error recovering localStorage state:', e);
@@ -4310,7 +4449,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const sheetPrefix = currentView === 'narration' 
               ? 'Narration' 
-              : (state.tabsMeta[currentView]?.name || currentView).replace(/[^a-zA-Z0-9_-]/g, '_');
+              : (currentView === 'difference'
+                ? 'Difference'
+                : (currentView === 'backups'
+                  ? 'Monthly_Backups'
+                  : (state.tabsMeta[currentView]?.name || currentView).replace(/[^a-zA-Z0-9_-]/g, '_')));
 
             const filename = `${sheetPrefix}-${dateStr}-${timeStr}.png`;
 
@@ -4849,6 +4992,13 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         return [label, ...valCells];
       }
+      if (tableId === 'differenceTable') {
+        const valCells = Array.from(tr.querySelectorAll('.summary-value-cell')).map(c => {
+          const inp = c.querySelector('input');
+          return inp ? inp.value : c.innerText.replace(/\s+/g, ' ').trim();
+        });
+        return [label, '', valCells[0] || '', valCells[1] || '', valCells[2] || ''];
+      }
       const valCell = tr.querySelector('.summary-value-cell');
       let val = '';
       if (valCell) {
@@ -4967,12 +5117,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const recTable = document.getElementById('reconciliationTable');
     const subTable = document.getElementById('subTabTable');
+    const diffTable = document.getElementById('differenceTable');
     let targetTable = null;
 
     if (recTable && (recTable.contains(selection.anchorNode) || recTable.contains(selection.focusNode) || selection.containsNode(recTable, true))) {
       targetTable = recTable;
     } else if (subTable && (subTable.contains(selection.anchorNode) || subTable.contains(selection.focusNode) || selection.containsNode(subTable, true))) {
       targetTable = subTable;
+    } else if (diffTable && (diffTable.contains(selection.anchorNode) || diffTable.contains(selection.focusNode) || selection.containsNode(diffTable, true))) {
+      targetTable = diffTable;
     }
 
     if (!targetTable) {
@@ -5219,6 +5372,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     e.preventDefault();
+
+    if (table && table.id === 'differenceTable') {
+      applyDifferencePasteText(text, target);
+      return;
+    }
 
     if (canPasteToSubTab || (table && table.id === 'subTabTable')) {
       applySubTabPasteText(text, isInput ? target : null);
@@ -6164,6 +6322,491 @@ document.addEventListener('DOMContentLoaded', () => {
         setButtonLoading(saveManualBtn, false);
       });
     });
+  }
+
+  // ==========================================================================
+  // STANDALONE DIFFERENCE SHEET (100% ISOLATED FROM RECONCILIATION & EXISTING DATA)
+  // ==========================================================================
+
+  const DIFF_ALLOWED_SHADES = new Set(['', 'peach', 'mint', 'periwinkle', 'rose']);
+  let differenceRows = [];
+  let isDifferenceLocalUpdate = false;
+  let differenceSyncDebounceTimer = null;
+  let lastAppliedDifferenceTimestamp = 0;
+
+  function createEmptyDifferenceRow() {
+    return {
+      id: 'diff_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      date: '',
+      itemName: '',
+      val1: '',
+      val2: '',
+      shade: ''
+    };
+  }
+
+  function sanitizeDifferenceRow(raw) {
+    if (!raw || typeof raw !== 'object') return createEmptyDifferenceRow();
+    const shadeRaw = typeof raw.shade === 'string' ? raw.shade : '';
+    return {
+      id: (typeof raw.id === 'string' && raw.id) ? raw.id : ('diff_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+      date: typeof raw.date === 'string' ? raw.date : '',
+      itemName: typeof raw.itemName === 'string' ? raw.itemName : '',
+      val1: (raw.val1 !== undefined && raw.val1 !== null) ? String(raw.val1) : '',
+      val2: (raw.val2 !== undefined && raw.val2 !== null) ? String(raw.val2) : '',
+      shade: DIFF_ALLOWED_SHADES.has(shadeRaw) ? shadeRaw : ''
+    };
+  }
+
+  function loadDifferenceSheetFromStorage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.DIFFERENCE_SHEET);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          differenceRows = parsed.map(sanitizeDifferenceRow);
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to load Difference Sheet:', e);
+    }
+    differenceRows = [
+      createEmptyDifferenceRow(),
+      createEmptyDifferenceRow(),
+      createEmptyDifferenceRow()
+    ];
+  }
+
+  function getDifferenceSnapshot() {
+    return JSON.parse(JSON.stringify(differenceRows));
+  }
+
+  function areDifferenceSnapshotsEqual(snapA, snapB) {
+    if (!snapA || !snapB) return false;
+    return JSON.stringify(snapA) === JSON.stringify(snapB);
+  }
+
+  function recordDifferenceUndoState() {
+    if (!tabUndoStacks['difference']) {
+      tabUndoStacks['difference'] = [];
+    }
+    const snap = getDifferenceSnapshot();
+    const stack = tabUndoStacks['difference'];
+    if (stack.length > 0 && areDifferenceSnapshotsEqual(stack[stack.length - 1], snap)) {
+      return;
+    }
+    stack.push(snap);
+    if (stack.length > MAX_UNDO_STACK_SIZE) {
+      stack.shift();
+    }
+    updateUndoButtonsUI();
+  }
+
+  function undoDifferenceAction() {
+    const stack = tabUndoStacks['difference'];
+    if (!stack || stack.length === 0) return false;
+
+    activeEditSnapshot = null;
+    activeEditTabId = null;
+    clearTimeout(editDebounceTimer);
+
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+
+    const previousRows = stack.pop();
+    if (!Array.isArray(previousRows)) return false;
+
+    differenceRows = previousRows.map(sanitizeDifferenceRow);
+    if (differenceRows.length === 0) {
+      differenceRows.push(createEmptyDifferenceRow());
+    }
+
+    renderDifferenceView();
+    saveDifferenceSheetAndSync(true);
+    showToast(`Undid action in Difference (${stack.length} action${stack.length === 1 ? '' : 's'} remaining)`);
+    updateUndoButtonsUI();
+    return true;
+  }
+
+  function calculateDifferenceTotals() {
+    let totalVal1 = 0;
+    let totalVal2 = 0;
+    let totalVal3 = 0;
+    let hasData = false;
+
+    for (let i = 0; i < differenceRows.length; i++) {
+      const r = differenceRows[i];
+      if (!r) continue;
+      const v1Raw = r.val1 !== undefined && r.val1 !== null ? String(r.val1).trim() : '';
+      const v2Raw = r.val2 !== undefined && r.val2 !== null ? String(r.val2).trim() : '';
+      const v1Valid = v1Raw !== '' && !isNaN(v1Raw);
+      const v2Valid = v2Raw !== '' && !isNaN(v2Raw);
+
+      if (v1Valid || v2Valid) {
+        hasData = true;
+        const n1 = v1Valid ? cleanFloat(v1Raw) : 0;
+        const n2 = v2Valid ? cleanFloat(v2Raw) : 0;
+        totalVal1 = cleanFloat(totalVal1 + n1);
+        totalVal2 = cleanFloat(totalVal2 + n2);
+        totalVal3 = cleanFloat(totalVal3 + cleanFloat(n1 - n2));
+      }
+    }
+
+    return { hasData, totalVal1, totalVal2, totalVal3 };
+  }
+
+  function updateDifferenceRowValue3Cell(diffCell, val1Raw, val2Raw) {
+    if (!diffCell) return;
+    const v1Str = val1Raw !== undefined && val1Raw !== null ? String(val1Raw).trim() : '';
+    const v2Str = val2Raw !== undefined && val2Raw !== null ? String(val2Raw).trim() : '';
+    const v1Valid = v1Str !== '' && !isNaN(v1Str);
+    const v2Valid = v2Str !== '' && !isNaN(v2Str);
+
+    diffCell.classList.remove('positive', 'negative');
+    if (v1Valid || v2Valid) {
+      const n1 = v1Valid ? cleanFloat(v1Str) : 0;
+      const n2 = v2Valid ? cleanFloat(v2Str) : 0;
+      const diff = cleanFloat(n1 - n2);
+      diffCell.textContent = formatExact(diff);
+      if (diff > 0) diffCell.classList.add('positive');
+      else if (diff < 0) diffCell.classList.add('negative');
+    } else {
+      diffCell.textContent = '';
+    }
+  }
+
+  function updateDifferenceSummaryUI(totals) {
+    const t = totals || calculateDifferenceTotals();
+    if (diffMetricTotalVal1) diffMetricTotalVal1.textContent = t.hasData ? formatExact(t.totalVal1) : '—';
+    if (diffMetricTotalVal2) diffMetricTotalVal2.textContent = t.hasData ? formatExact(t.totalVal2) : '—';
+    if (diffMetricTotalVal3) diffMetricTotalVal3.textContent = t.hasData ? formatExact(t.totalVal3) : '—';
+
+    if (diffFootTotalVal1) diffFootTotalVal1.textContent = t.hasData ? formatExact(t.totalVal1) : '';
+    if (diffFootTotalVal2) diffFootTotalVal2.textContent = t.hasData ? formatExact(t.totalVal2) : '';
+    if (diffFootTotalVal3) {
+      diffFootTotalVal3.textContent = t.hasData ? formatExact(t.totalVal3) : '';
+      diffFootTotalVal3.classList.remove('positive', 'negative');
+      if (t.hasData) {
+        if (t.totalVal3 > 0) diffFootTotalVal3.classList.add('positive');
+        else if (t.totalVal3 < 0) diffFootTotalVal3.classList.add('negative');
+      }
+    }
+  }
+
+  function buildDifferenceSyncPayload() {
+    return {
+      rows: differenceRows.map(sanitizeDifferenceRow),
+      lastUpdated: Date.now(),
+      deviceId: syncDeviceId
+    };
+  }
+
+  function pushDifferencePayloadRemote(payload) {
+    if (firebaseDifferenceRef) {
+      isDifferenceLocalUpdate = true;
+      firebaseDifferenceRef.set(payload).catch((err) => {
+        console.warn('Firebase difference sheet save warning:', err);
+      }).finally(() => {
+        isDifferenceLocalUpdate = false;
+      });
+    }
+
+    if (supabaseRealtimeChannel) {
+      try {
+        supabaseRealtimeChannel.send({
+          type: 'broadcast',
+          event: 'difference_update',
+          payload
+        });
+      } catch (err) {
+        console.warn('Supabase difference broadcast warning:', err);
+      }
+    }
+  }
+
+  function saveDifferenceSheetAndSync(immediate = false) {
+    const payload = buildDifferenceSyncPayload();
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.DIFFERENCE_SHEET, JSON.stringify(payload.rows));
+    } catch (e) {
+      console.warn('LocalStorage difference sheet save warning:', e);
+    }
+
+    if (localBroadcastChannel) {
+      try {
+        localBroadcastChannel.postMessage({
+          type: 'NAR_DIFFERENCE_SYNC',
+          payload
+        });
+      } catch (e) {}
+    }
+
+    clearTimeout(differenceSyncDebounceTimer);
+    if (immediate) {
+      differenceSyncDebounceTimer = null;
+      pushDifferencePayloadRemote(payload);
+    } else {
+      differenceSyncDebounceTimer = setTimeout(() => {
+        differenceSyncDebounceTimer = null;
+        pushDifferencePayloadRemote(buildDifferenceSyncPayload());
+      }, 150);
+    }
+  }
+
+  function applyIncomingDifferenceSheet(data) {
+    if (!data || !Array.isArray(data.rows)) return;
+    if (data.deviceId === syncDeviceId) return;
+    if (data.lastUpdated && data.lastUpdated < lastAppliedDifferenceTimestamp) return;
+
+    lastAppliedDifferenceTimestamp = data.lastUpdated || Date.now();
+    const incomingRows = data.rows.length > 0
+      ? data.rows.map(sanitizeDifferenceRow)
+      : [createEmptyDifferenceRow()];
+
+    const activeEl = document.activeElement;
+    const isEditingDiff = (currentView === 'difference' && activeEl && differenceTableBody && differenceTableBody.contains(activeEl));
+
+    if (isEditingDiff && incomingRows.length === differenceRows.length) {
+      const trs = Array.from(differenceTableBody.querySelectorAll('tr'));
+      const activeTr = activeEl.closest('tr');
+      const activeIdx = activeTr ? trs.indexOf(activeTr) : -1;
+
+      incomingRows.forEach((r, idx) => {
+        if (idx === activeIdx) return;
+        differenceRows[idx] = r;
+        const tr = trs[idx];
+        if (!tr) return;
+        if (r.shade) tr.setAttribute('data-row-shade', r.shade);
+        else tr.removeAttribute('data-row-shade');
+
+        const dateInp = tr.querySelector('.diff-col-date');
+        const itemInp = tr.querySelector('.diff-col-item');
+        const val1Inp = tr.querySelector('.diff-col-val1');
+        const val2Inp = tr.querySelector('.diff-col-val2');
+        const val3Cell = tr.querySelector('.diff-col-val3');
+
+        if (dateInp && activeEl !== dateInp) dateInp.value = r.date || '';
+        if (itemInp && activeEl !== itemInp) itemInp.value = r.itemName || '';
+        if (val1Inp && activeEl !== val1Inp) val1Inp.value = r.val1 || '';
+        if (val2Inp && activeEl !== val2Inp) val2Inp.value = r.val2 || '';
+        updateDifferenceRowValue3Cell(val3Cell, r.val1, r.val2);
+      });
+
+      try {
+        localStorage.setItem(STORAGE_KEYS.DIFFERENCE_SHEET, JSON.stringify(differenceRows));
+      } catch (e) {}
+      updateDifferenceSummaryUI();
+      adjustAllTextareaHeights();
+      return;
+    }
+
+    differenceRows = incomingRows;
+    try {
+      localStorage.setItem(STORAGE_KEYS.DIFFERENCE_SHEET, JSON.stringify(differenceRows));
+    } catch (e) {}
+
+    if (currentView === 'difference') {
+      renderDifferenceView();
+    }
+  }
+
+  function renderDifferenceView() {
+    if (!differenceTableBody) return;
+    differenceTableBody.innerHTML = '';
+
+    if (differenceRows.length === 0) {
+      differenceRows.push(createEmptyDifferenceRow());
+    }
+
+    differenceRows.forEach((row, idx) => {
+      const tr = document.createElement('tr');
+      tr.className = 'diff-row';
+      tr.setAttribute('data-row-idx', String(idx));
+      if (row.shade) tr.setAttribute('data-row-shade', row.shade);
+
+      tr.innerHTML = `
+        <td data-col-idx="1">
+          <input type="date" class="cell-input diff-col-date" aria-label="Date">
+        </td>
+        <td data-col-idx="2">
+          <textarea class="cell-textarea diff-col-item" rows="1" placeholder="Item name..." aria-label="Item Name"></textarea>
+        </td>
+        <td data-col-idx="3">
+          <input type="text" inputmode="decimal" class="cell-input diff-col-val1" placeholder="" aria-label="Value 1">
+        </td>
+        <td data-col-idx="4">
+          <input type="text" inputmode="decimal" class="cell-input diff-col-val2" placeholder="" aria-label="Value 2">
+        </td>
+        <td class="computed-cell diff-col-val3" data-col-idx="5"></td>
+        <td class="no-capture-cell" style="text-align: center;" data-html2canvas-ignore="true">
+          <div class="row-actions-cell">
+            <button type="button" class="row-palette-btn diff-palette-btn" title="Change row color" aria-label="Change row color">
+              <i data-lucide="palette"></i>
+            </button>
+            <button type="button" class="delete-row-btn diff-delete-row-btn" title="Delete Row" aria-label="Delete Row">
+              <i data-lucide="trash-2"></i>
+            </button>
+          </div>
+        </td>
+      `;
+
+      const dateInp = tr.querySelector('.diff-col-date');
+      const itemInp = tr.querySelector('.diff-col-item');
+      const val1Inp = tr.querySelector('.diff-col-val1');
+      const val2Inp = tr.querySelector('.diff-col-val2');
+      const val3Cell = tr.querySelector('.diff-col-val3');
+      const deleteBtn = tr.querySelector('.diff-delete-row-btn');
+
+      dateInp.value = row.date || '';
+      itemInp.value = row.itemName || '';
+      val1Inp.value = row.val1 || '';
+      val2Inp.value = row.val2 || '';
+      updateDifferenceRowValue3Cell(val3Cell, row.val1, row.val2);
+
+      const syncRowFromDom = (immediate = false) => {
+        if (!differenceRows[idx]) return;
+        differenceRows[idx].date = dateInp.value;
+        differenceRows[idx].itemName = itemInp.value;
+        differenceRows[idx].val1 = val1Inp.value;
+        differenceRows[idx].val2 = val2Inp.value;
+        differenceRows[idx].shade = tr.getAttribute('data-row-shade') || '';
+        updateDifferenceRowValue3Cell(val3Cell, val1Inp.value, val2Inp.value);
+        updateDifferenceSummaryUI();
+        saveDifferenceSheetAndSync(immediate);
+      };
+
+      dateInp.addEventListener('change', () => {
+        handleCellEditingActivity();
+        syncRowFromDom(true);
+      });
+      dateInp.addEventListener('blur', () => syncRowFromDom(true));
+
+      itemInp.addEventListener('input', () => {
+        itemInp.style.height = 'auto';
+        itemInp.style.height = (itemInp.scrollHeight + 2) + 'px';
+        handleCellEditingActivity();
+        syncRowFromDom(false);
+      });
+      itemInp.addEventListener('blur', () => syncRowFromDom(true));
+
+      [val1Inp, val2Inp].forEach(inp => {
+        inp.addEventListener('input', () => {
+          inp.value = inp.value.replace(/[^0-9.-]/g, '');
+          handleCellEditingActivity();
+          syncRowFromDom(false);
+        });
+        inp.addEventListener('blur', () => syncRowFromDom(true));
+      });
+
+      deleteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        recordDifferenceUndoState();
+        differenceRows.splice(idx, 1);
+        if (differenceRows.length === 0) {
+          differenceRows.push(createEmptyDifferenceRow());
+        }
+        renderDifferenceView();
+        saveDifferenceSheetAndSync(true);
+        showToast('Row deleted.');
+      });
+
+      differenceTableBody.appendChild(tr);
+    });
+
+    updateDifferenceSummaryUI();
+    refreshIcons(differenceTableBody);
+    adjustAllTextareaHeights();
+  }
+
+  function handleAddDifferenceRow() {
+    recordDifferenceUndoState();
+    differenceRows.push(createEmptyDifferenceRow());
+    renderDifferenceView();
+    saveDifferenceSheetAndSync(true);
+    showToast('New row added.');
+
+    setTimeout(() => {
+      if (!differenceTableBody) return;
+      const rows = differenceTableBody.querySelectorAll('tr');
+      if (rows.length > 0) {
+        const lastRow = rows[rows.length - 1];
+        const itemInp = lastRow.querySelector('.diff-col-item');
+        if (itemInp) {
+          itemInp.focus();
+          itemInp.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+    }, 50);
+  }
+
+  function applyDifferencePasteText(text, targetEl = null) {
+    const parsedRows = parseClipboardTsvGrid(text);
+    if (parsedRows.length === 0 || !differenceTableBody) return false;
+
+    const allTrs = Array.from(differenceTableBody.querySelectorAll('tr'));
+    let startRowIdx = differenceRows.length;
+    let startColIdx = 0; // 0: date, 1: itemName, 2: val1, 3: val2
+
+    if (targetEl && differenceTableBody.contains(targetEl)) {
+      const tr = targetEl.closest('tr');
+      const idx = tr ? allTrs.indexOf(tr) : -1;
+      if (idx !== -1) startRowIdx = idx;
+      if (targetEl.classList.contains('diff-col-item')) startColIdx = 1;
+      else if (targetEl.classList.contains('diff-col-val1')) startColIdx = 2;
+      else if (targetEl.classList.contains('diff-col-val2')) startColIdx = 3;
+    }
+
+    recordDifferenceUndoState();
+
+    const colKeys = ['date', 'itemName', 'val1', 'val2'];
+    const touchedIndices = [];
+
+    parsedRows.forEach((parts, i) => {
+      const rowIdx = startRowIdx + i;
+      while (rowIdx >= differenceRows.length) {
+        differenceRows.push(createEmptyDifferenceRow());
+      }
+      touchedIndices.push(rowIdx);
+
+      parts.forEach((part, pIdx) => {
+        const keyIdx = startColIdx + pIdx;
+        if (keyIdx >= colKeys.length) return; // Skip computed Value 3 and beyond
+        const key = colKeys[keyIdx];
+        const targetRow = differenceRows[rowIdx];
+        if (!targetRow) return;
+
+        const val = (key === 'val1' || key === 'val2')
+          ? part.replace(/,/g, '').replace(/[^0-9.-]/g, '').trim()
+          : part.trim();
+        switch (key) {
+          case 'date': targetRow.date = val; break;
+          case 'itemName': targetRow.itemName = val; break;
+          case 'val1': targetRow.val1 = val; break;
+          case 'val2': targetRow.val2 = val; break;
+        }
+      });
+    });
+
+    renderDifferenceView();
+    saveDifferenceSheetAndSync(true);
+
+    const newTrs = Array.from(differenceTableBody.querySelectorAll('tr'));
+    flashVisualFeedback(touchedIndices.map(i => newTrs[i]).filter(Boolean), 'paste-flash');
+    showToast(`Pasted ${parsedRows.length} row(s) into Difference sheet.`);
+    return true;
+  }
+
+  if (diffBackBtn) {
+    diffBackBtn.addEventListener('click', () => switchView('narration'));
+  }
+  if (diffAddRowBtn) {
+    diffAddRowBtn.addEventListener('click', handleAddDifferenceRow);
+  }
+  if (diffBottomAddRowBtn) {
+    diffBottomAddRowBtn.addEventListener('click', handleAddDifferenceRow);
   }
 
   // ==========================================================================
