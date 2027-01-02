@@ -1,4 +1,4 @@
-const CACHE_NAME = 'reliable-jewellery-v41';
+const CACHE_NAME = 'reliable-jewellery-v42';
 const ASSETS = [
     './',
     './index.html',
@@ -44,7 +44,11 @@ const ASSETS = [
     './overtime/index.html',
     './invoice/index.html',
     './invoice/style.css',
-    './invoice/script.js'
+    './invoice/script.js',
+    './weekly cleaning/dist/index.html',
+    './weekly cleaning/dist/rotation.js',
+    './weekly cleaning/dist/art.js',
+    './weekly cleaning/dist/app.js'
 ];
 
 self.addEventListener('install', (event) => {
