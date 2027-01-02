@@ -24,7 +24,8 @@ const PROTECTED_FOLDERS = [
     'order-update',
     'overtime',
     'invoice',
-    'loss'
+    'loss',
+    'weekly cleaning'
 ];
 
 function getDecodedLowerPath() {
@@ -36,9 +37,14 @@ function getDecodedLowerPath() {
 }
 
 function getRootPath() {
-    const pathParts = getDecodedLowerPath().split('/').filter(Boolean);
-    const isSubfolder = pathParts.some(part => PROTECTED_FOLDERS.includes(part));
-    return isSubfolder ? '../' : './';
+    const rawPath = getDecodedLowerPath();
+    const parts = rawPath.split('/').filter(Boolean);
+    const hasFileExt = !rawPath.endsWith('/') && parts.length > 0 && parts[parts.length - 1].includes('.');
+    const dirParts = hasFileExt ? parts.slice(0, -1) : parts;
+    const folderIndex = dirParts.findIndex(part => PROTECTED_FOLDERS.includes(part));
+    if (folderIndex === -1) return './';
+    const depth = dirParts.length - folderIndex;
+    return '../'.repeat(depth);
 }
 
 function isAuthBypassedRoute() {

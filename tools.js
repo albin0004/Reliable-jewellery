@@ -14,7 +14,8 @@ gold:'M5 13h6l2 6H3zM13 13h6l2 6H11zM9 5h6l2 6H7z',
 clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2',
 chart:'M3 3v17h18M6 14l5-6 4 4 6-7',
 scale:'M12 3v18M5 6h14M7 21h10M5 6l-3 9h6zM19 6l-3 9h6z',
-swap:'M3 7h17l-4-4M21 17H4l4 4'
+swap:'M3 7h17l-4-4M21 17H4l4 4',
+sparkle:'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9ZM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z'
 }
 function icon(k){return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'}
 const $=id=>document.getElementById(id)
@@ -33,7 +34,8 @@ const catalog=[
  ['Price Tracker','chart','blue','price-tracker/index.html'],
  ['Diamond Weight & Rate','gem','teal','diamond/index.html'],
  ['Gold Purity Converter','scale','gold','gold-converter/index.html'],
- ['Rate Conversion','swap','mint','tools/index.html']
+ ['Rate Conversion','swap','mint','tools/index.html'],
+ ['Weekly Cleaning','sparkle','teal','weekly cleaning/dist/index.html']
 ]
 const all=catalog.map((_,i)=>i)
 const state={light:true,list:false}
